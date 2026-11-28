@@ -467,17 +467,23 @@ export function ModelPickerDialog(props: Props) {
           <div className="flex items-center gap-2 ml-auto">
             <Button
               outlined
+              size="sm"
+              prefix={refreshing ? <Spinner /> : <RefreshCw />}
               onClick={refreshOptions}
               disabled={applying || loading || refreshing}
             >
-              {refreshing ? <Spinner /> : <RefreshCw className="h-3.5 w-3.5" />}
               {s.refreshModels}
             </Button>
-            <Button outlined onClick={onClose} disabled={applying}>
+            <Button outlined size="sm" onClick={onClose} disabled={applying}>
               {s.cancel}
             </Button>
-            <Button onClick={confirm} disabled={!canConfirm}>
-              {applying ? <Spinner /> : s.switch}
+            <Button
+              size="sm"
+              prefix={<span aria-hidden="true">{applying ? <Spinner /> : null}</span>}
+              onClick={confirm}
+              disabled={!canConfirm}
+            >
+              {s.switch}
             </Button>
           </div>
         </footer>
