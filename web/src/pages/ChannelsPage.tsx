@@ -1252,7 +1252,7 @@ export function WhatsAppOnboardingPanel({
 type WeixinOnboardingPhase = "idle" | "starting" | "waiting" | "connected" | "applying";
 
 interface WeixinOnboardingPanelProps {
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<unknown>;
   onRestartNeeded: () => void;
   platform: MessagingPlatform;
   setRestartNeeded: (needed: boolean) => void;

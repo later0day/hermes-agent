@@ -74,7 +74,14 @@ def snapshot_destination(adapter, delivery):
         with adapter._profile_scope(profile):
             home = adapter._delivery_config(profile).get_home_channel(platform)
         if home is None:
-            raise AuthorityRefusal('not_found')
+            from gateway.platform_registry import platform_registry
+            from hermes_cli.left_core_migration import platform_install_command
+            is_builtin = result['deliver'] in {member.value for member in Platform}
+            command = (None if is_builtin or platform_registry.get(result['deliver'])
+                       else platform_install_command(result['deliver']))
+            raise AuthorityRefusal('not_found', field='deliver', detail=(
+                f"run `{command}`: the '{result['deliver']}' platform moved out of core into a plugin"
+                if command else None))
         result['deliver_extra']['chat_id'] = home.chat_id
     return result
 

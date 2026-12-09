@@ -86,7 +86,10 @@ def finish_completed_run(d, fire_owner: Optional[str], execution_id: str, *, rec
         # Provider window closed for a known duration: park past it (cron/quota_hold.py, #89376).
         mark_kwargs["quota_hold_seconds"] = _hold_s
         mark_kwargs["recover_consumed_fire"] = bool(job.get("_scheduled_instant"))
-    if d.success and not d.delivery_error and d.should_deliver and job.get("last_delivery_queued"):
+    max_iteration_handoff = bool(job.pop("_max_iteration_handoff", False))
+    if d.success and not d.delivery_error and max_iteration_handoff:
+        mark_kwargs["status"] = "degraded"
+    elif d.success and not d.delivery_error and d.should_deliver and job.get("last_delivery_queued"):
         mark_kwargs["status"] = "delivery_queued"
     if fire_owner is not None:
         mark_kwargs["expected_fire_owner"] = fire_owner

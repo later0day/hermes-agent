@@ -97,7 +97,16 @@ _ATTENDED_PLATFORMS = frozenset({"cli", "tui", "desktop", "acp", "subagent", "ap
 
 def is_stall_guard_repeatable(tool_name: str) -> bool:
     """Whether a tool is exempt from the identical-call loop notice."""
-    return tool_name in STALL_GUARD_REPEATABLE_TOOLS or tool_name.endswith(_STALL_GUARD_REPEATABLE_SUFFIXES)
+    if tool_name in STALL_GUARD_REPEATABLE_TOOLS or tool_name.endswith(_STALL_GUARD_REPEATABLE_SUFFIXES):
+        return True
+    if tool_name.startswith("mcp__"):
+        try:
+            from tools.mcp.manager import mcp_tool_raw_name
+            raw_name = mcp_tool_raw_name(tool_name)
+            return isinstance(raw_name, str) and raw_name.endswith(_STALL_GUARD_REPEATABLE_SUFFIXES)
+        except Exception:
+            return False
+    return False
 
 
 def _is_non_interactive_platform(platform: str | None) -> bool:
@@ -367,6 +376,10 @@ class ToolCallGuardrailController:
         self._identical_streak_result_hash: str = ""
         self._identical_streak_count: int = 0
         self._identical_streak_first_call_id: str = ""
+        self._last_observed_sig: ToolCallSignature | None = None
+        self._last_observed_result_hash: str = ""
+        self._last_observed_succeeded = False
+        self._last_successful_read: tuple[ToolCallSignature, str, str] | None = None
         # Batch-cycle loop breaker (port of can1357/oh-my-pi#10521): sequence of
         # (signature, result_hash, repeatable) for every observed call this turn, so a repeating
         # multi-call cycle (A,B,A,B,...) is caught even though it resets the consecutive streak above.
@@ -424,6 +437,31 @@ class ToolCallGuardrailController:
 
     def _steer(self, code: str, tool_name: str, count: int, signature: ToolCallSignature, **fmt: Any) -> ToolGuardrailDecision:
         return self._decide("steer", code, tool_name, count, signature, **fmt)
+
+    def replay_successful_read(self, tool_name: str, args: Mapping[str, Any] | None) -> str | None:
+        """Return the latest result only for an immediately repeated successful read-only call."""
+        if is_stall_guard_repeatable(tool_name) or not self._is_read_only(tool_name):
+            return None
+        signature = ToolCallSignature.from_call(tool_name, _coerce_args(args))
+        cached = self._last_successful_read
+        if (
+            cached is not None
+            and cached[0] == signature
+            and self._last_observed_sig == signature
+            and self._last_observed_succeeded
+            and self._last_observed_result_hash == cached[1]
+        ):
+            return cached[2]
+        return None
+
+    def _is_read_only(self, tool_name: str) -> bool:
+        if tool_name.startswith("mcp__"):
+            try:
+                from tools.mcp.manager import is_mcp_tool_read_only
+                return is_mcp_tool_read_only(tool_name) is True
+            except Exception:
+                return False
+        return self._is_idempotent(tool_name)
 
     def after_call(
         self, tool_name: str, args: Mapping[str, Any] | None, result: str | None,
@@ -541,6 +579,11 @@ class ToolCallGuardrailController:
         is_plain_str = isinstance(result, str)
         signature = ToolCallSignature.from_call(tool_name, _coerce_args(args))
         result_hash = _result_hash(result, tool_name) if is_plain_str else ""
+        self._last_observed_sig = signature if is_plain_str else None
+        self._last_observed_result_hash = result_hash
+        self._last_observed_succeeded = is_plain_str and not failed
+        if is_plain_str and not failed and not is_stall_guard_repeatable(tool_name) and self._is_read_only(tool_name):
+            self._last_successful_read = (signature, result_hash, result)
 
         if is_plain_str and (signature, result_hash) == (self._identical_streak_sig, self._identical_streak_result_hash):
             self._identical_streak_count += 1

@@ -17,6 +17,8 @@ from gateway.run import GatewayRunner
 from gateway.session import SessionSource, build_source_binding_key
 from gateway.source_agent_binding import SourceAgentBindingStore
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
@@ -45,7 +47,7 @@ def runner(tmp_path, monkeypatch):
 
 
 async def _dispatch(runner, text, user_id):
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="group-x", chat_type="group", user_id=user_id)
+    source = SessionSource(platform=_DINGTALK, chat_id="group-x", chat_type="group", user_id=user_id)
     event = SimpleNamespace(source=source, text=text, raw_message=None)
     return source, await runner._hm_dispatch_canonical_command(event, source, "k", "agent")
 
@@ -82,7 +84,7 @@ async def test_only_an_explicitly_configured_admin_can_rebind_a_chat(runner):
     source, (handled, reply) = await _dispatch(runner, "/agent use coder", "u1")
     assert handled and "admin" in reply and bound(source) is None
 
-    runner.config.platforms = {Platform.DINGTALK: {"group_allow_admin_from": ["boss"]}}
+    runner.config.platforms = {_DINGTALK: {"group_allow_admin_from": ["boss"]}}
     source, (_, reply) = await _dispatch(runner, "/agent use coder", "u1")
     assert "admin" in reply and bound(source) is None
 

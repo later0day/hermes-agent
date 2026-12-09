@@ -260,8 +260,8 @@ class TestNotificationPollerLoopKanbanWiring:
 
     def _start_poller(self, session: dict, monkeypatch):
         import threading
-        from tools import async_delegation
-        from tools.process_registry import process_registry
+        from agent.subagents import background as async_delegation
+        from terminal_backends.process_registry import process_registry
         from tui_gateway import server
 
         emits: list = []

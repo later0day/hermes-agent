@@ -16,7 +16,7 @@ import os
 import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, NamedTuple, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 import httpx
 from hermes_dir_acl import make_user_dir
 
@@ -257,6 +257,21 @@ async def _ssrf_redirect_guard(response):
         raise ValueError(f"Blocked redirect to private/internal address: {redirect_url}")
 
 
+def _canonicalize_oss_media_url(url: str) -> str:
+    """Remove the spurious ``.oss`` in ``bucket.oss-region.oss.aliyuncs.com`` URLs. That hostname
+    falls outside Aliyun's ``*.oss-region.aliyuncs.com`` certificate; the path and signed query stay intact."""
+    parts = urlparse(url)
+    labels = (parts.hostname or "").split(".")
+    if (len(labels) != 5 or not labels[0] or not labels[1].startswith("oss-")
+            or labels[2:] != ["oss", "aliyuncs", "com"]):
+        return url
+    canonical_host = ".".join(labels[:2] + labels[3:])
+    userinfo, at, _ = parts.netloc.rpartition("@")
+    port = f":{parts.port}" if parts.port is not None else ""
+    logger.info("Corrected malformed Alibaba OSS media hostname before download")
+    return urlunparse(parts._replace(netloc=f"{userinfo}{at}{canonical_host}{port}"))
+
+
 async def _download_media(
     url: str, destination: Path, max_retries: int, *,
     media_label: str, accept: str, max_bytes: int, timeout: float, retry_all: bool) -> Path:
@@ -264,6 +279,7 @@ async def _download_media(
     retries only :func:`_is_retryable_download_error` errors — a 404/403 never succeeds on retry."""
     from utils import atomic_replace
     from utils.url_safety import create_ssrf_safe_async_client
+    url = _canonicalize_oss_media_url(url)
     destination.parent.mkdir(parents=True, exist_ok=True)
     last_error = None
     for attempt in range(max_retries):

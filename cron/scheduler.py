@@ -2477,6 +2477,8 @@ def _run_job_impl(
             agent, prompt, job, job_id, job_name, scope.task_id, cancel_event,
             worker_state=_worker_state)
         final_response = _final_response_from_result(result, job_id, job_name, AIAgent)
+        if is_max_iteration_handoff(result):
+            job["_max_iteration_handoff"] = True
         if (setup.fallback_notice and final_response.strip() and not _is_cron_silence_response(final_response)
                 and _cron_failure_marker_error(final_response) is None):
             # Pre-agent provider switch (#74349) rides with the delivered report; silence and the
@@ -3719,6 +3721,7 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
         set_secret_scope,
     )
     from cron.scheduler_adoption import adopt_with_retry
+    from cron.executions import _execution_db_path, get_execution
     from hermes_cli.env_loader import hydrate_profile_secret_sources
     from hermes_constants import (
         reset_hermes_home_override,
@@ -3754,7 +3757,15 @@ def _run_external_worker_payload(payload_path: Path, ack_path: Path) -> bool:
                     f"Cron external worker refused execution {execution_id}: "
                     "durable ownership could not be established"
                 )
-                logger.error("%s", refusal)
+                record = get_execution(execution_id)
+                row_state = "missing" if record is None else (
+                    f"status={record['status']} handoff_pending={record['handoff_pending']} "
+                    f"process_id={record['process_id']} pid={record['pid']}"
+                )
+                logger.error(
+                    "%s (payload_home=%s active_home=%s ledger=%s row=%s)",
+                    refusal, profile_home, get_hermes_home().resolve(), _execution_db_path(), row_state,
+                )
                 print(refusal, file=sys.stderr, flush=True)
                 return False
             try:

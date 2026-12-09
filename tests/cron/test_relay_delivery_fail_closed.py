@@ -20,8 +20,29 @@ from concurrent.futures import Future
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import pytest
 
 from cron.scheduler_delivery import _deliver_result
+
+from gateway.config import Platform
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
+
+@pytest.fixture(autouse=True)
+def _dingtalk_registration():
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    entry = PlatformEntry(
+        name="dingtalk", label="DingTalk", adapter_factory=lambda _config: None,
+        check_fn=lambda: True, source="plugin",
+    )
+    scope = platform_registry.current_scope_key()
+    previous = platform_registry.snapshot_registration("dingtalk", scope=scope)
+    platform_registry.register(entry, scope=scope)
+    try:
+        yield
+    finally:
+        platform_registry.restore_registration("dingtalk", (entry, None), previous, scope=scope)
 
 
 def _fake_run_coro(coro, _loop):
@@ -69,10 +90,10 @@ def _native_dingtalk_config():
 
     return GatewayConfig(
         platforms={
-            Platform.DINGTALK: PlatformConfig(
+            _DINGTALK: PlatformConfig(
                 enabled=True,
                 home_channel=HomeChannel(
-                    platform=Platform.DINGTALK,
+                    platform=_DINGTALK,
                     chat_id="cidAAA",
                     name="Owner Group",
                 ),
@@ -166,7 +187,7 @@ def test_relay_fronted_dingtalk_does_not_bypass_via_session_webhook(monkeypatch)
     """
     from gateway.config import Platform
 
-    relay = _failing_relay(Platform.DINGTALK)
+    relay = _failing_relay(_DINGTALK)
     loop = MagicMock()
     loop.is_running.return_value = True
     standalone_send = AsyncMock(return_value={"success": True})
@@ -180,7 +201,7 @@ def test_relay_fronted_dingtalk_does_not_bypass_via_session_webhook(monkeypatch)
     }
 
     with (
-        patch("gateway.config.load_gateway_config", return_value=_relay_config(Platform.DINGTALK)),
+        patch("gateway.config.load_gateway_config", return_value=_relay_config(_DINGTALK)),
         patch("cron.scheduler.load_config", return_value={"cron": {"wrap_response": False}}),
         patch("asyncio.run_coroutine_threadsafe", side_effect=_fake_run_coro),
         patch("gateway.outbound.send._send_to_platform", new=standalone_send),

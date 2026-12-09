@@ -55,12 +55,13 @@ def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
         return False
 
     ratio = getattr(agent, "budget_warning_ratio", None)
+    platform = getattr(agent, "platform", None)
     kanban_worker = (
         bool(os.environ.get("HERMES_KANBAN_TASK"))
         and is_dispatcher_owned_worker_context()
         and "kanban_complete" in getattr(agent, "valid_tool_names", ())
     )
-    if ratio is None and kanban_worker:
+    if ratio is None and (platform == "cron" or kanban_worker):
         ratio = 0.9
     budget = getattr(agent, "iteration_budget", None)
     if (
@@ -81,6 +82,12 @@ def _maybe_inject_iteration_budget_warning(agent: Any, messages: Any) -> bool:
             "requirements are verified, or kanban_request_review if it is ready for "
             "review; otherwise persist a kanban_comment handoff and "
             "continue. A diff or commit alone is not completion evidence."
+        )
+    elif platform == "cron":
+        notice += (
+            " For this unattended cron run, begin wrap-up now: do not start another work "
+            "phase; persist the current checkpoint, finish the required run bookkeeping, "
+            "and return the final response within the remaining iterations."
         )
     # Only the current tool-result tail is mutable; an older turn may already be cached.
     from agent.context_compressor import _DB_PERSISTED_MARKER

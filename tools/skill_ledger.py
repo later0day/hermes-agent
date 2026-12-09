@@ -11,6 +11,7 @@ logs — except ``rollback_entry``, which FAILS CLOSED when its safety capture f
 from __future__ import annotations
 
 import contextvars
+import difflib
 import hashlib
 from contextlib import suppress
 import json
@@ -552,6 +553,41 @@ def list_entries(skill: Optional[str] = None, limit: Optional[int] = None) -> li
 
 def get_entry(entry_id: str) -> Optional[dict[str, Any]]:
     return next((r for r in list_entries() if r.get("id") == entry_id), None) if entry_id else None
+
+
+def entry_unified_diff(entry_id: str) -> Optional[str]:
+    entry = get_entry(entry_id)
+    if entry is None:
+        return None
+    before = {str(item.get("path")): str(item.get("sha256", "")) for item in entry.get("before") or []}
+    after = {str(item.get("path")): str(item.get("sha256", "")) for item in entry.get("after") or []}
+    output: list[str] = []
+    skills_root = get_hermes_home() / "skills"
+    for raw_path in sorted(set(before) | set(after)):
+        before_sha, after_sha = before.get(raw_path), after.get(raw_path)
+        if before_sha == after_sha:
+            continue
+        before_bytes = read_blob(before_sha) if before_sha else b""
+        after_bytes = read_blob(after_sha) if after_sha else b""
+        if before_bytes is None or after_bytes is None:
+            return None
+        path = Path(raw_path)
+        try:
+            relative = path.relative_to(skills_root).as_posix()
+        except ValueError:
+            relative = path.name
+        before_lines = before_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+        after_lines = after_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
+        lines = difflib.unified_diff(
+            before_lines, after_lines,
+            fromfile=f"a/{relative}" if before_sha else "/dev/null",
+            tofile=f"b/{relative}" if after_sha else "/dev/null")
+        for line in lines:
+            terminated = line.endswith("\n")
+            output.append(line if terminated else line + "\n")
+            if not terminated and line[:1] in {" ", "-", "+"} and not line.startswith(("---", "+++")):
+                output.append("\\ No newline at end of file\n")
+    return "".join(output)
 
 
 def _validate_entry_paths(entry: dict[str, Any]) -> Optional[str]:

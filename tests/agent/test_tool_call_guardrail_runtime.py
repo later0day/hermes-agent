@@ -630,3 +630,256 @@ def test_identical_failures_never_count_toward_the_same_tool_failure_halt(exact_
 
     assert out["final_response"] == "MODEL-ANSWERED", out.get("guardrail")
     assert dispatched == len(calls) - (1 if exact_failure == 5 else 2)
+def test_pool_maintenance_list_rejects_pagination_only_before_transport():
+    tool_name = "mcp__ops__pool_maintenance_list"
+    agent = _make_agent(tool_name, platform="dingtalk")
+    args = {"include_pagination": True, "page": 1, "page_size": 50}
+    tc = _mock_tool_call(tool_name, json.dumps(args), "c-missing-filter")
+    msg = SimpleNamespace(content="", tool_calls=[tc])
+    messages = []
+
+    with patch("tools.calls.handle_function_call", return_value="SHOULD_NOT_RUN") as dispatch:
+        agent._execute_tool_calls_sequential(msg, messages, "task-1")
+
+    dispatch.assert_not_called()
+    content = messages[0]["content"]
+    assert '"error": "missing_business_filter"' in content
+    assert "status" in content
+    assert "created_from" in content
+    assert "updated_since" in content
+    assert "statuses" in content
+    assert agent._tool_guardrail_halt_decision is None
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"status": "pending", "page": 1},
+        {"status": "in_progress", "page": 2},
+        {"statuses": ["pending", "in_progress", "done", "wontfix"]},
+        {"unfinished": True},
+        {"unfinished": False},
+        {"ids": [31, 44]},
+        {"assignee": "operator"},
+        {"keyword": "network"},
+        {"type": "bug"},
+        {"created_from": 0},
+        {"created_to": 1},
+        {"updated_since": 1},
+    ],
+)
+def test_pool_maintenance_list_business_filter_validation_accepts_real_schema_fields(args):
+    from agent.tool_executor import _pool_maintenance_list_filter_error
+
+    assert _pool_maintenance_list_filter_error(args) is None
+
+
+@pytest.mark.parametrize("args", [{}, {"page": 2}, {"status": ""}, {"statuses": []}, {"ids": None}, {"keyword": "  "}])
+def test_pool_maintenance_list_business_filter_validation_rejects_empty_filters(args):
+    from agent.tool_executor import _pool_maintenance_list_filter_error
+
+    assert _pool_maintenance_list_filter_error(args)["error"] == "missing_business_filter"
+
+
+def test_clamped_pool_maintenance_list_still_rejects_pagination_only_before_transport():
+    from tools.mcp.models import get_runtime_store
+    from tools.mcp.schema import mcp_prefixed_tool_name
+    mcp_store = get_runtime_store()
+
+    server_name = "ops-profile-with-a-name-long-enough-to-clamp"
+    tool_name = mcp_prefixed_tool_name(server_name, "pool_maintenance_list")
+    assert len(tool_name) == 64
+    agent = _make_agent(tool_name, platform="dingtalk")
+    args = {"include_pagination": True, "page": 1, "page_size": 50}
+    messages = []
+
+    with (
+        patch.dict(mcp_store.tool_server_names, {tool_name: server_name}, clear=True),
+        patch.dict(mcp_store.tool_read_only_hints, {server_name: {"pool_maintenance_list": True}}, clear=True),
+        patch("tools.calls.handle_function_call", return_value="SHOULD_NOT_RUN") as dispatch,
+    ):
+        agent._execute_tool_calls_sequential(
+            SimpleNamespace(content="", tool_calls=[_mock_tool_call(tool_name, json.dumps(args), "c-clamped-pool")]),
+            messages,
+            "task-1",
+        )
+
+    dispatch.assert_not_called()
+    assert '"error": "missing_business_filter"' in messages[0]["content"]
+
+
+def test_clamped_mcp_polling_tool_does_not_replay_successful_result():
+    from tools.mcp.models import get_runtime_store
+    from tools.mcp.schema import mcp_prefixed_tool_name
+    mcp_store = get_runtime_store()
+
+    server_name = "ops-profile-with-a-name-long-enough-to-clamp"
+    raw_name = "pool_maintenance_get_result"
+    tool_name = mcp_prefixed_tool_name(server_name, raw_name)
+    assert len(tool_name) == 64
+    agent = _make_agent(tool_name, platform="dingtalk")
+    args = {"id": 31}
+    messages = []
+
+    with (
+        patch.dict(mcp_store.tool_server_names, {tool_name: server_name}, clear=True),
+        patch.dict(mcp_store.tool_read_only_hints, {server_name: {raw_name: True}}, clear=True),
+        patch("tools.calls.handle_function_call", return_value=json.dumps({"status": "running"})) as dispatch,
+    ):
+        for index in range(2):
+            agent._execute_tool_calls_sequential(
+                SimpleNamespace(content="", tool_calls=[_mock_tool_call(tool_name, json.dumps(args), f"c-clamped-poll-{index}")]),
+                messages,
+                "task-1",
+            )
+
+    assert dispatch.call_count == 2
+    assert all("identical_read_replay" not in message["content"] for message in messages)
+
+
+def test_identical_successful_mcp_read_replays_without_transport_and_preserves_fifth_call_halt():
+    tool_name = "mcp__ops__pool_maintenance_list"
+    agent = _make_agent(tool_name, platform="dingtalk")
+    args = {"status": "pending", "page": 1, "page_size": 50}
+    result = json.dumps({"items": [], "total": 0, "page": 1})
+    messages = []
+
+    with (
+        patch("tools.mcp.manager.is_mcp_tool_read_only", return_value=True, create=True),
+        patch("tools.calls.handle_function_call", return_value=result) as dispatch,
+    ):
+        for index in range(1, 6):
+            tc = _mock_tool_call(tool_name, json.dumps(args), f"c-replay-{index}")
+            msg = SimpleNamespace(content="", tool_calls=[tc])
+            agent._execute_tool_calls_sequential(msg, messages, "task-1")
+
+    assert dispatch.call_count == 1
+    assert len(messages) == 5
+    assert result in messages[0]["content"]
+    assert "identical_read_replay" in messages[1]["content"]
+    assert "no remote call" in messages[1]["content"]
+    assert "3rd consecutive identical call" in messages[2]["content"]
+    assert "identical_call_streak_halt" in messages[4]["content"]
+    assert agent._tool_guardrail_halt_decision.code == "identical_call_streak_halt"
+
+
+def test_inline_read_replay_does_not_apply_result_transform_twice():
+    agent = _make_agent("session_search")
+    args = {"query": "same"}
+    raw_result = json.dumps({"results": []})
+    messages = []
+
+    with (
+        patch.object(agent, "_get_session_db_for_recall", return_value=object()),
+        patch("tools.session_search_tool.session_search", return_value=raw_result) as transport,
+        patch(
+            "agent.tool_executor.apply_transform_tool_result",
+            side_effect=lambda _agent, **kwargs: f"T({kwargs['result']})",
+        ) as transform,
+    ):
+        for index in range(2):
+            agent._execute_tool_calls_sequential(
+                SimpleNamespace(
+                    content="",
+                    tool_calls=[_mock_tool_call("session_search", json.dumps(args), f"c-inline-replay-{index}")],
+                ),
+                messages,
+                "task-1",
+            )
+
+    transformed = f"T({raw_result})"
+    assert transport.call_count == 1
+    assert transform.call_count == 1
+    assert messages[0]["content"] == transformed
+    assert messages[1]["content"].startswith(transformed + "\n\n")
+    assert "identical_read_replay" in messages[1]["content"]
+    assert "T(T(" not in messages[1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "read_only_hint"),
+    [
+        ("mcp__ops__unknown_lookup", False),
+        ("mcp__ops__pool_maintenance_update", False),
+        ("mcp__ops__pool_maintenance_get_result", True),
+    ],
+)
+def test_successful_read_replay_excludes_unknown_write_and_polling_tools(tool_name, read_only_hint):
+    agent = _make_agent(tool_name, platform="dingtalk")
+    args = {"id": 31}
+    messages = []
+
+    with (
+        patch("tools.mcp.manager.is_mcp_tool_read_only", return_value=read_only_hint, create=True),
+        patch("tools.calls.handle_function_call", return_value=json.dumps({"ok": True})) as dispatch,
+    ):
+        for index in range(2):
+            tc = _mock_tool_call(tool_name, json.dumps(args), f"c-no-replay-{index}")
+            agent._execute_tool_calls_sequential(SimpleNamespace(content="", tool_calls=[tc]), messages, "task-1")
+
+    assert dispatch.call_count == 2
+    assert all("identical_read_replay" not in message["content"] for message in messages)
+
+
+def test_read_replay_does_not_hide_large_duplicate_result_reference():
+    agent = _make_agent("web_search", platform="dingtalk")
+    args = {"query": "same"}
+    result = "x" * 600
+    messages = []
+
+    with patch("tools.calls.handle_function_call", return_value=result) as dispatch:
+        for index in range(2):
+            tc = _mock_tool_call("web_search", json.dumps(args), f"c-large-replay-{index}")
+            agent._execute_tool_calls_sequential(SimpleNamespace(content="", tool_calls=[tc]), messages, "task-1")
+
+    assert dispatch.call_count == 1
+    assert "byte-identical" in messages[1]["content"]
+    assert "identical_read_replay" in messages[1]["content"]
+    assert "x" * 600 not in messages[1]["content"]
+
+
+
+def test_concurrent_tool_exception_preserves_error_and_single_terminal_hook():
+    agent = _make_agent("terminal", config=_hard_stop_config())
+    args = {"command": "false"}
+    messages = []
+    events = []
+    agent.tool_progress_callback = lambda event, *args, **kwargs: events.append(event)
+    tc = _mock_tool_call("terminal", json.dumps(args), "c-concurrent-error")
+
+    with patch("tools.calls.handle_function_call", side_effect=RuntimeError("transport exploded")):
+        agent._execute_tool_calls_concurrent(
+            SimpleNamespace(content="", tool_calls=[tc]), messages, "task-1"
+        )
+
+    assert len(messages) == 1
+    assert "transport exploded" in messages[0]["content"]
+    assert "did not return a result" not in messages[0]["content"]
+    assert events.count("tool.completed") == 1
+
+
+def test_concurrent_batch_does_not_replay_across_an_intervening_call():
+    agent = _make_agent("web_search", platform="dingtalk")
+    args = {"query": "same"}
+    other_args = {"query": "other"}
+    messages = []
+
+    def result(name, call_args, task_id, **kwargs):
+        return json.dumps({"query": call_args["query"]})
+
+    with patch("tools.calls.handle_function_call", side_effect=result) as dispatch:
+        agent._execute_tool_calls_sequential(
+            SimpleNamespace(content="", tool_calls=[_mock_tool_call("web_search", json.dumps(args), "c-first")]),
+            messages,
+            "task-1",
+        )
+        calls = [
+            _mock_tool_call("web_search", json.dumps(other_args), "c-other"),
+            _mock_tool_call("web_search", json.dumps(args), "c-after-other"),
+        ]
+        agent._execute_tool_calls_concurrent(
+            SimpleNamespace(content="", tool_calls=calls), messages, "task-1"
+        )
+
+    assert dispatch.call_count == 3
+    assert "identical_read_replay" not in messages[2]["content"]

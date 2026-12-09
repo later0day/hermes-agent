@@ -224,6 +224,8 @@ def _last_run_display(job: dict[str, Any]) -> str:
         return color("ok", Colors.GREEN)
     if last_status == "delivery_queued":
         return color("finished; delivery is still in progress", Colors.YELLOW)
+    if last_status == "degraded":
+        return color("iteration limit reached; fallback response delivered", Colors.YELLOW)
     if last_status == "delivery_failed":
         # Agent succeeded but the result never reached the user — not green; last_error is None.
         return color(f"ran, but the result was not delivered ({_short_reason(job.get('last_delivery_error'))}). "
@@ -314,7 +316,7 @@ def _job_warnings(job: dict[str, Any]) -> list[str]:
     # only job-level trace left.
     last_failure = job.get("last_failure")
     if isinstance(last_failure, dict) and last_failure.get("detail"):
-        recovered = str(job.get("last_status") or "") in {"ok", "delivery_queued"}
+        recovered = str(job.get("last_status") or "") in {"ok", "delivery_queued", "degraded"}
         lines.append(color(
             f"⚠ Last failure at {last_failure.get('at', '?')}: "
             f"{_short_reason(last_failure['detail'])}" + (" — recovered since" if recovered else ""),
@@ -733,7 +735,9 @@ def _cron_doctor_issues_for_job(job: dict[str, Any]) -> list[str]:
     issues: list[str] = []
     last_status = str(job.get("last_status") or "").strip().lower()
     # "delivery_failed" = the agent run succeeded; the delivery issue below reports it.
-    if last_status and last_status not in {"ok", "delivery_failed", "delivery_queued"}:
+    if last_status == "degraded":
+        issues.append("last run reached the iteration limit; fallback response delivered")
+    elif last_status and last_status not in {"ok", "delivery_failed", "delivery_queued"}:
         issues.append(f"last run failed: {str(job.get('last_error') or 'unknown error').strip()}")
     if delivery_err := str(job.get("last_delivery_error") or "").strip():
         issues.append(f"last run finished but the result was not delivered ({_short_reason(delivery_err)}). "

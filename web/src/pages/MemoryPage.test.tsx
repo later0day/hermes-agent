@@ -11,16 +11,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const store = vi.hoisted(() => ({
   "MEMORY.md": { content: "first *note*\n§\nSELECT * FROM t; COUNT(*) works", char_limit: 40 },
   "USER.md": { content: "", char_limit: 1375 },
+  "SOUL.md": { content: "# Persona\n\nBe **direct**." },
 }));
+const apiMocks = vi.hoisted(() => ({ update: vi.fn(async () => ({ ok: true })) }));
 
 vi.mock("@/lib/api-memory", () => ({
   memoryApi: {
-    get: async (_profile: string, doc: "MEMORY.md" | "USER.md") => ({ ...store[doc], exists: !!store[doc].content }),
-    update: vi.fn(async () => ({ ok: true })),
+    get: async (_profile: string, doc: keyof typeof store) => ({ ...store[doc], exists: !!store[doc].content }),
+    update: apiMocks.update,
   },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.stubGlobal("ResizeObserver", class { disconnect() {} observe() {} unobserve() {} });
 let root: Root | undefined;
 
 afterEach(async () => {
@@ -29,6 +32,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
   localStorage.clear();
   sessionStorage.clear();
+  apiMocks.update.mockClear();
 });
 
 async function renderMemory(view: "edit" | "preview" | "split") {
@@ -84,10 +88,11 @@ describe("MemoryPage", () => {
   it("switches documents with tabs that show usage and unsaved edits, keeping the other document's edit", async () => {
     const page = await renderMemory("edit");
     const tabs = [...page.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["MEMORY.md115%", "USER.md0%"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["MEMORY.md115%", "USER.md0%", "SOUL.md"]);
     const panel = (doc: string) => page.querySelector(`#memory-panel-${doc.replace(".", "\\.")}`)!;
     expect(panel("MEMORY.md").className).not.toContain("hidden");
     expect(panel("USER.md").className).toContain("hidden");
+    expect(panel("SOUL.md").className).toContain("hidden");
 
     const area = page.querySelector<HTMLTextAreaElement>("#memory-editor-MEMORY\\.md")!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
@@ -105,5 +110,35 @@ describe("MemoryPage", () => {
 
     await act(async () => tabs[0].click());
     expect(page.querySelector<HTMLTextAreaElement>("#memory-editor-MEMORY\\.md")!.value).toBe("edited");
+  });
+
+  it("previews, edits, and saves SOUL.md as a whole document without a memory limit", async () => {
+    const page = await renderMemory("split");
+    const soulTab = [...page.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((tab) => tab.textContent === "SOUL.md")!;
+    await act(async () => soulTab.click());
+
+    const panel = page.querySelector("#memory-panel-SOUL\\.md")!;
+    const area = panel.querySelector<HTMLTextAreaElement>("#memory-editor-SOUL\\.md")!;
+    expect(area.value).toBe(store["SOUL.md"].content);
+    expect(panel.querySelector("strong")?.textContent).toBe("direct");
+    expect(panel.querySelector('[role="meter"]')).toBeNull();
+    expect(soulTab.textContent).toBe("SOUL.md");
+
+    const updated = "# Persona\n\nBe **direct** and concise.";
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(area, updated);
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(soulTab.querySelector('[aria-label="Unsaved changes"]')).not.toBeNull();
+
+    const save = [...panel.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Save")!;
+    await act(async () => save.click());
+    expect(apiMocks.update).toHaveBeenCalledWith("xcx", "SOUL.md", updated);
+    expect(area.value).toBe(updated);
+    expect(soulTab.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
+    expect(save.disabled).toBe(true);
   });
 });

@@ -16,6 +16,8 @@ from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_notify as kbn
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def _use_kanban_home(tmp_path, monkeypatch):
     root = tmp_path / "hermes-home"
@@ -41,7 +43,7 @@ def _make_event(text: str) -> MessageEvent:
     return MessageEvent(
         text=text,
         source=SessionSource(
-            platform=Platform.DINGTALK,
+            platform=_DINGTALK,
             chat_id="chat-1",
             chat_type="group",
             user_id="user-1",

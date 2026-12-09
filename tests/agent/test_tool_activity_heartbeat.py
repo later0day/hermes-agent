@@ -149,7 +149,7 @@ def test_slow_tool_call_refreshes_activity_during_execution(monkeypatch):
 
     agent = _make_agent(monkeypatch)
     agent._tool_guardrails = MagicMock(
-        before_call=lambda name, args: MagicMock(allows_execution=True)
+        before_call=lambda name, args: MagicMock(allows_execution=True), replay_successful_read=lambda name, args: None
     )
     touches: list = []
     agent._touch_activity = lambda desc: touches.append(time.time())
@@ -180,7 +180,7 @@ def test_fast_tool_call_does_not_leave_stray_heartbeat(monkeypatch):
 
     agent = _make_agent(monkeypatch)
     agent._tool_guardrails = MagicMock(
-        before_call=lambda name, args: MagicMock(allows_execution=True)
+        before_call=lambda name, args: MagicMock(allows_execution=True), replay_successful_read=lambda name, args: None
     )
     touches: list = []
     agent._touch_activity = lambda desc: touches.append(time.time())
@@ -209,7 +209,7 @@ def test_heartbeat_stops_when_execute_raises(monkeypatch):
 
     agent = _make_agent(monkeypatch)
     agent._tool_guardrails = MagicMock(
-        before_call=lambda name, args: MagicMock(allows_execution=True)
+        before_call=lambda name, args: MagicMock(allows_execution=True), replay_successful_read=lambda name, args: None
     )
     touches: list = []
     agent._touch_activity = lambda desc: touches.append(time.time())
@@ -241,7 +241,7 @@ def test_concurrent_tool_call_heartbeat(monkeypatch):
 
     agent = _make_agent(monkeypatch)
     agent._tool_guardrails = MagicMock(
-        before_call=lambda name, args: MagicMock(allows_execution=True)
+        before_call=lambda name, args: MagicMock(allows_execution=True), replay_successful_read=lambda name, args: None
     )
     touches: list = []
     agent._touch_activity = lambda desc: touches.append(time.time())

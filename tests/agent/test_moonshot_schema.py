@@ -182,6 +182,43 @@ class TestAnyOfParentType:
         assert db_type["enum"] == ["mysql", "postgresql"]  # "" stripped by enum cleanup
 
 
+class TestAnyOfArrayItems:
+    def test_branch_array_inherits_parent_items(self):
+        params = {
+            "type": "object",
+            "properties": {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "status": {"type": "string"},
+            },
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {"ids": {"type": "array", "minItems": 1}},
+                    "required": ["ids"],
+                },
+                {
+                    "type": "object",
+                    "properties": {"status": {"type": "string"}},
+                    "required": ["status"],
+                },
+            ],
+        }
+
+        out = sanitize_moonshot_tool_parameters(params)
+
+        ids = out["anyOf"][0]["properties"]["ids"]
+        assert ids["items"] == {"type": "integer"}
+        assert ids["minItems"] == 1
+        assert "items" not in params["anyOf"][0]["properties"]["ids"]
+
+        from jsonschema.validators import Draft202012Validator
+        valid = Draft202012Validator(out).is_valid
+        assert valid({"ids": [1]})
+        assert valid({"status": "pending"})
+        assert not valid({"ids": []})
+        assert not valid({"ids": ["1"]})
+
+
 class TestTopLevelGuarantees:
     """The returned top-level schema is always a well-formed object."""
 

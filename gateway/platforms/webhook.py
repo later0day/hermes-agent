@@ -1059,6 +1059,10 @@ class WebhookAdapter(BasePlatformAdapter):
         try:
             target_platform = Platform(platform_name)
         except ValueError:
+            target_platform = None
+        from gateway.platform_registry import platform_registry
+        is_builtin = target_platform is not None and platform_name in {member.value for member in Platform}
+        if target_platform is None or (not is_builtin and platform_registry.get(platform_name) is None):
             from hermes_cli.left_core_migration import platform_install_hint
             from hermes_cli.profiles import get_profile_dir
             # The routed profile's plugin state and commands, read from its home: entering its runtime scope

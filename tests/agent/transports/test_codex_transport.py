@@ -32,6 +32,23 @@ class TestCodexTransportBasic:
         assert result[0]["type"] == "function"
         assert result[0]["name"] == "terminal"
 
+    def test_convert_tools_strips_top_level_anyof(self, transport):
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "pool_maintenance_list",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"status": {"type": "string"}},
+                    "anyOf": [{"required": ["status"]}],
+                },
+            },
+        }]
+        result = transport.convert_tools(tools)
+        params = result[0]["parameters"]
+        assert "anyOf" not in params
+        assert params["properties"] == {"status": {"type": "string"}}
+
 
 class TestCodexBuildKwargs:
 

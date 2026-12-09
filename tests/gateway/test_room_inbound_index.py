@@ -19,6 +19,8 @@ from gateway.config import Platform
 from gateway.room_mirror_watcher import INBOUND_ROOM_NOT_ROUTED, GatewayRoomMirrorMixin
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 @pytest.fixture()
 def db(tmp_path, monkeypatch):
@@ -96,7 +98,7 @@ def test_routes_platform_ids_that_are_not_identifier_safe(db, monkeypatch):
 
     service = SimpleNamespace(send=_send)
     monkeypatch.setattr("tui_gateway.methods_groups.get_hosted_room_service", lambda: service)
-    source = SimpleNamespace(platform=Platform.DINGTALK, chat_id=chat_id, thread_id="",
+    source = SimpleNamespace(platform=_DINGTALK, chat_id=chat_id, thread_id="",
                              user_id="$:LWCP_v1:$NoDPZEnaHdl5WfqKihxdt899LnbQ0x+0")
 
     for message_id in ("msgQY+tEb7fn/oGUZQorA", "msgQY+tEb7fn/oGUZQorA", "msgOther+id=="):
@@ -136,7 +138,10 @@ def feishu_room(db, monkeypatch, request):
     """
     from gateway.config import PlatformConfig
     from gateway.run import GatewayRunner
-    from plugins.platforms.feishu.adapter import FeishuAdapter
+    FeishuAdapter = pytest.importorskip(
+        "plugins.platforms.feishu.adapter",
+        reason="Feishu is an external platform plugin",
+    ).FeishuAdapter
     from tests.gateway.feishu_helpers import install_dedup_state, make_message, make_sender
     from tui_gateway.hosted_room_service import HostedRoomService
 

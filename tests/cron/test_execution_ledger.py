@@ -136,11 +136,11 @@ def test_foreign_process_cannot_start_or_finish_execution(monkeypatch, tmp_path)
 
 
 def test_execution_ledger_follows_the_current_profile_home(monkeypatch, tmp_path):
-    from cron import executions
+    from cron import executions, jobs
 
     current_home = {"path": tmp_path / "default"}
     monkeypatch.setattr(executions, "EXECUTIONS_FILE", None)
-    monkeypatch.setattr(executions, "get_hermes_home", lambda: current_home["path"])
+    monkeypatch.setattr(jobs, "get_hermes_home", lambda: current_home["path"])
 
     default_row = executions.create_execution("default-job", source="builtin")
     current_home["path"] = tmp_path / "worker"
@@ -151,6 +151,26 @@ def test_execution_ledger_follows_the_current_profile_home(monkeypatch, tmp_path
     assert executions.list_executions() == [default_row]
     assert (tmp_path / "default" / "cron" / "executions.db").is_file()
     assert (tmp_path / "worker" / "cron" / "executions.db").is_file()
+
+
+def test_execution_ledger_follows_the_cron_store_override(monkeypatch, tmp_path):
+    from cron import executions, jobs
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
+    ambient_home = tmp_path / "ambient"
+    owning_home = tmp_path / "owner"
+    monkeypatch.setattr(executions, "EXECUTIONS_FILE", None)
+    monkeypatch.setenv("HERMES_HOME", str(ambient_home))
+    token = set_hermes_home_override(ambient_home)
+    try:
+        with jobs.use_cron_store(owning_home):
+            owned = executions.create_execution("owned-job", source="builtin")
+            assert executions.get_execution(owned["id"]) == owned
+    finally:
+        reset_hermes_home_override(token)
+
+    assert (owning_home / "cron" / "executions.db").is_file()
+    assert not (ambient_home / "cron" / "executions.db").exists()
 
 
 def test_terminal_execution_cannot_be_rewritten(monkeypatch, tmp_path):

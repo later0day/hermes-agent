@@ -7,7 +7,7 @@ instead of cutting the wait short (see ``ToolEntry.deadline_floor``).
 
 def max_wait_timeout() -> int:
     """``TERMINAL_TIMEOUT``: the default wait, and the cap on a requested one."""
-    from tools.terminal_scope import terminal_env
+    from terminal_backends.terminal_scope import terminal_env
 
     try:
         return int(terminal_env("TERMINAL_TIMEOUT", "180"))

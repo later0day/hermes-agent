@@ -60,3 +60,47 @@ def test_checkpoint_rearms_per_turn_without_changing_budget_or_durable_rows(
             assert not agent.iteration_budget.consume()
     finally:
         agent._session_db.close()
+
+
+def test_cron_checkpoint_begins_wrapup_without_global_config(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent.iteration_budget import IterationBudget
+    from agent.turn_iteration_prep import _maybe_inject_iteration_budget_warning
+
+    monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
+    budget = IterationBudget(40)
+    for _ in range(36):
+        assert budget.consume()
+    agent = SimpleNamespace(
+        platform="cron", budget_warning_ratio=None, iteration_budget=budget,
+        valid_tool_names=(), _interrupt_requested=False,
+        _iteration_budget_warning_injected=False,
+    )
+    messages = [{"role": "tool", "content": "stage complete"}]
+
+    assert _maybe_inject_iteration_budget_warning(agent, messages)
+    assert "36 of 40" in messages[-1]["content"]
+    assert "begin wrap-up now" in messages[-1]["content"]
+    assert agent._iteration_budget_warning_injected
+
+
+def test_non_cron_checkpoint_remains_opt_in(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent.iteration_budget import IterationBudget
+    from agent.turn_iteration_prep import _maybe_inject_iteration_budget_warning
+
+    monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
+    budget = IterationBudget(40)
+    for _ in range(36):
+        assert budget.consume()
+    agent = SimpleNamespace(
+        platform="cli", budget_warning_ratio=None, iteration_budget=budget,
+        valid_tool_names=(), _interrupt_requested=False,
+        _iteration_budget_warning_injected=False,
+    )
+    messages = [{"role": "tool", "content": "stage complete"}]
+
+    assert not _maybe_inject_iteration_budget_warning(agent, messages)
+    assert messages[-1]["content"] == "stage complete"

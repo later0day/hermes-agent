@@ -19,6 +19,8 @@ from gateway.run import GatewayRunner
 from gateway.session import SessionSource, build_source_binding_key
 from gateway.source_agent_binding import SourceAgentBindingStore
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def _seed_profile_identity(profile_dir: Path, *, template: bool = False,
                            config: dict | None = None,
@@ -42,7 +44,7 @@ def _seed_profile_identity(profile_dir: Path, *, template: bool = False,
 
 def _source(chat_id="group-x", user_id="u1", chat_type="group"):
     return SessionSource(
-        platform=Platform.DINGTALK, chat_id=chat_id,
+        platform=_DINGTALK, chat_id=chat_id,
         chat_type=chat_type, user_id=user_id,
     )
 
@@ -245,7 +247,7 @@ async def test_delete_notifies_other_bound_chats_once_and_not_issuer(env):
             sent.append((chat_id, text, metadata))
 
     r = _runner(env.store, audit_path=env.audit,
-                adapters={Platform.DINGTALK: _Adapter()})
+                adapters={_DINGTALK: _Adapter()})
     r._agent_delete_code_factory = lambda: "ZZZZZZ"
     await r._handle_agent_command(_event(issuer, "/agent delete shared"))
     out = await r._handle_agent_command(_event(issuer, "/agent delete shared ZZZZZZ"))

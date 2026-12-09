@@ -13,6 +13,8 @@ import pytest
 
 from gateway.config import GatewayConfig, Platform, PlatformConfig
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
@@ -29,12 +31,12 @@ def runner(tmp_path, monkeypatch):
 
     r = object.__new__(GatewayRunner)
     r.config = GatewayConfig(multiplex_profiles=True)
-    r.config.platforms = {Platform.DINGTALK: PlatformConfig(enabled=True, extra={})}
+    r.config.platforms = {_DINGTALK: PlatformConfig(enabled=True, extra={})}
     r.config.profile_routes = []  # no static routes at all
     r._primary_profile_name = "default"
     primary, own = object(), object()
-    r.adapters = {Platform.DINGTALK: primary}
-    r._profile_adapters = {"bound": {}, "unrouted": {}, "own_bot": {Platform.DINGTALK: own}}
+    r.adapters = {_DINGTALK: primary}
+    r._profile_adapters = {"bound": {}, "unrouted": {}, "own_bot": {_DINGTALK: own}}
     store = SourceAgentBindingStore(db_path=tmp_path / "bindings.sqlite")
     store.set_binding("source:dingtalk:group:cidGROUP==", "bound")
     store.set_binding("source:dingtalk:group:cidOTHER==", "own_bot")
@@ -48,9 +50,9 @@ def runner(tmp_path, monkeypatch):
 
 def test_binding_only_satellite_borrows_primary_and_others_stay_closed(runner):
     r = runner.runner
-    assert r._adapters_for_profile("bound").get(Platform.DINGTALK) is runner.primary
+    assert r._adapters_for_profile("bound").get(_DINGTALK) is runner.primary
     assert r._adapters_for_profile("unrouted") == {}  # no route, no binding: fail closed
-    assert r._adapters_for_profile("own_bot").get(Platform.DINGTALK) is runner.own  # own bot wins
+    assert r._adapters_for_profile("own_bot").get(_DINGTALK) is runner.own  # own bot wins
 
 
 def test_kanban_notifier_honours_bindings_with_inbound_precedence(runner):
@@ -60,6 +62,6 @@ def test_kanban_notifier_honours_bindings_with_inbound_precedence(runner):
 
     r = runner.runner
     sub = {"chat_id": "cidGROUP==", "chat_type": "group"}
-    assert _adapter_for_subscription(r, Platform.DINGTALK, sub, "bound") is runner.primary
+    assert _adapter_for_subscription(r, _DINGTALK, sub, "bound") is runner.primary
     # The chat is bound to `bound`; a subscription stamped with another credentialless profile stays closed.
-    assert _adapter_for_subscription(r, Platform.DINGTALK, sub, "unrouted") is None
+    assert _adapter_for_subscription(r, _DINGTALK, sub, "unrouted") is None

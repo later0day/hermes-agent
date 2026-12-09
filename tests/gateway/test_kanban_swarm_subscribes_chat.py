@@ -12,6 +12,8 @@ from gateway.platforms.event import MessageEvent
 from gateway.run import GatewayRunner
 from gateway.session import SessionSource
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def test_swarm_from_chat_subscribes_the_chat_to_its_synthesizer(tmp_path, monkeypatch):
     from hermes_cli import kanban_db_connect as kbc, kanban_db_notify as kbn
@@ -19,7 +21,7 @@ def test_swarm_from_chat_subscribes_the_chat_to_its_synthesizer(tmp_path, monkey
     monkeypatch.setenv("HERMES_KANBAN_DB", str(tmp_path / "kanban.db"))
     runner = GatewayRunner.__new__(GatewayRunner)
     runner._kanban_notifier_profile = "default"
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="cidGROUP==", chat_type="group", user_id="u1")
+    source = SessionSource(platform=_DINGTALK, chat_id="cidGROUP==", chat_type="group", user_id="u1")
     event = MessageEvent(
         text='/kanban swarm "compare three vendors" --worker coder:research --worker coder:pricing '
              "--verifier reviewer --synthesizer pm",

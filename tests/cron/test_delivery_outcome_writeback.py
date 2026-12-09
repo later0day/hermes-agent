@@ -12,9 +12,10 @@ from cron import executions, jobs, scheduler
 from gateway.config import GatewayConfig, Platform, PlatformConfig
 
 
+@pytest.mark.parametrize("capped", [False, True], ids=["natural", "iteration_cap"])
 @pytest.mark.parametrize("drain_timing", ["after_run", "before_bookkeeping"])
 @pytest.mark.parametrize("transport_ok", [True, False], ids=["sent", "refused"])
-def test_drained_delivery_outcome_is_written_back(tmp_path, monkeypatch, transport_ok, drain_timing):
+def test_drained_delivery_outcome_is_written_back(tmp_path, monkeypatch, transport_ok, drain_timing, capped):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     config = GatewayConfig()
     config.platforms[Platform.TELEGRAM] = PlatformConfig(enabled=True)
@@ -27,7 +28,13 @@ def test_drained_delivery_outcome_is_written_back(tmp_path, monkeypatch, transpo
                 "error": None if transport_ok else "transport refused"}
 
     monkeypatch.setattr("gateway.outbound.send._send_to_platform", send)
-    monkeypatch.setattr(scheduler, "run_job", lambda job, **kw: (True, "raw", "the result", None))
+
+    def run_job(job, **kwargs):
+        if capped:
+            job["_max_iteration_handoff"] = True
+        return True, "raw", "the result", None
+
+    monkeypatch.setattr(scheduler, "run_job", run_job)
     if drain_timing == "before_bookkeeping":
         from cron import delivery_queue
         real_enqueue = delivery_queue.enqueue
@@ -49,7 +56,11 @@ def test_drained_delivery_outcome_is_written_back(tmp_path, monkeypatch, transpo
     saved = jobs.get_job(job["id"])
     row = executions.latest_execution(job["id"])
     if transport_ok:
-        assert (saved["last_status"], saved["last_delivery_error"]) == ("ok", None)
+        expected_status = "degraded" if capped else "ok"
+        assert (saved["last_status"], saved["last_delivery_error"]) == (expected_status, None)
+        assert saved["last_error"] is None
+        assert saved["failure_streak"] == 0
+        assert row["status"] == "completed"
         assert row["delivery_outcome"] == "delivered"
     else:
         assert saved["last_status"] == "delivery_failed"

@@ -183,6 +183,30 @@ def test_well_formed_schema_unchanged():
     assert out[0]["function"]["parameters"] == schema
 
 
+def test_top_level_anyof_business_filter_survives_for_chat_completions():
+    schema = {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string", "enum": ["pending", "done"]},
+            "ids": {"type": "array", "minItems": 1},
+            "page": {"type": "integer"},
+        },
+        "anyOf": [
+            {"properties": {"status": {"type": "string"}}, "required": ["status"]},
+            {"properties": {"ids": {"type": "array", "minItems": 1}}, "required": ["ids"]},
+        ],
+    }
+    out = sanitize_tool_schemas([_tool("pool_maintenance_list", copy.deepcopy(schema))])
+    params = out[0]["function"]["parameters"]
+    assert params["anyOf"] == schema["anyOf"]
+
+    from jsonschema.validators import Draft202012Validator
+    valid = Draft202012Validator(params).is_valid
+    assert valid({"status": "pending"})
+    assert valid({"ids": ["work-order"]})
+    assert not valid({"page": 1})
+
+
 def test_additional_properties_schema_sanitized():
     tools = [_tool("t", {
         "type": "object",

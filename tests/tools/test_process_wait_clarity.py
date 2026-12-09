@@ -35,8 +35,8 @@ class TestWaitTimeoutClarity:
             registry.kill_process(sid)
 
     def test_wait_cap_uses_active_profile_terminal_scope(self, tmp_path, monkeypatch):
-        from tools.process_registry_wait import max_wait_timeout
-        from tools.terminal_scope import build_profile_terminal_scope, reset_terminal_scope, set_terminal_scope
+        from terminal_backends.process_registry_wait import max_wait_timeout
+        from terminal_backends.terminal_scope import build_profile_terminal_scope, reset_terminal_scope, set_terminal_scope
 
         home = tmp_path / "profile"
         home.mkdir()

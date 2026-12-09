@@ -477,3 +477,14 @@ class TestManualRunReportsDeliveryFailure:
         assert res["claimed"] is True
         assert res["success"] is False
         assert "502" in res["error"]
+
+
+def test_degraded_manual_run_is_an_agent_success():
+    refreshed = {"id": "job-run-1", "last_status": "degraded", "last_error": None}
+    with patch("tools.cronjob_tools.claim_job_for_fire",
+               return_value={**_JOB, "fire_claim": {"by": "manual-owner"}}), \
+         patch("cron.scheduler.run_one_job", return_value=True), \
+         patch("tools.cronjob_tools.get_job", return_value=refreshed):
+        res = _execute_job_now(dict(_JOB))
+
+    assert res == {"claimed": True, "success": True, "error": None}

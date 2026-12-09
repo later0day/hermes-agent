@@ -509,10 +509,10 @@ class SharedRouteAdapters:
                      if r.matches(str(route.platform), **{**matched, "guild_id": r.guild_id})), route)
 
 
-def shared_route_adapters_for_current_home(primary_adapters, own_adapters=None, owned=None) -> SharedRouteAdapters:
+def shared_route_adapters_for_current_home(primary_adapters, own_adapters=None, owned=None, profile_name=None) -> SharedRouteAdapters:
     """Cron's view of the primary's bots for the profile being served, with its own routes and the
     dispatch routes taken from one read; falsy when no route maps here (or the read failed)."""
-    routes, dispatch_routes = _primary_route_tables_for_current_home()
+    routes, dispatch_routes = _primary_route_tables_for_current_home(profile_name)
     return SharedRouteAdapters(primary_adapters, routes, dispatch_routes=dispatch_routes,
                                own_adapters=own_adapters, owned=owned)
 
@@ -524,7 +524,7 @@ def _resolve_own_adapters(own_adapters):
     return own_adapters
 
 
-def cron_delivery_adapters(own_adapters, owned, primary_adapters):
+def cron_delivery_adapters(own_adapters, owned, primary_adapters, profile_name=None):
     """The adapter map a secondary profile's cron output leaves through (the tick and the restart-safe
     drain). A credentialless satellite rides the routed primary; a profile with a bot of its own keeps
     it for that platform and still rides the routed primary on the platforms it has no bot on. With no
@@ -532,7 +532,7 @@ def cron_delivery_adapters(own_adapters, owned, primary_adapters):
     if not primary_adapters:
         return _resolve_own_adapters(own_adapters)
     shared = shared_route_adapters_for_current_home(
-        primary_adapters, own_adapters=own_adapters, owned=owned)
+        primary_adapters, own_adapters=own_adapters, owned=owned, profile_name=profile_name)
     return shared if shared else _resolve_own_adapters(own_adapters)
 
 

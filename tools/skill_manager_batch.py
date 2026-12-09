@@ -334,6 +334,8 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
                 # Advisory payloads (linter findings, org-sharing note) ride on the op result; the
                 # compact success row otherwise hides them and the model never sees a finding.
                 entry.update({k: parsed[k] for k in _ADVISORY_KEYS if parsed.get(k) is not None})
+                if parsed.get("_ledger_id"):
+                    entry["_ledger_id"] = parsed["_ledger_id"]
                 results.append(entry)
         finally:
             _smt._skill_gate_bypass.reset(token)

@@ -440,12 +440,16 @@ def _derive_responses_function_call_id(call_id: str, response_item_id: Optional[
 
 def _responses_tools(tools: Optional[list[dict[str, Any]]] = None) -> Optional[list[dict[str, Any]]]:
     """Convert chat-completions tool schemas to Responses function-tool schemas."""
+    from tools.schema_sanitizer import _strip_top_level_combinators
+
     fns = [item.get("function", {}) if isinstance(item, dict) else {} for item in tools or []]
     converted = [
         {
             "type": "function", "name": fn["name"], "description": fn.get("description", ""),
             "strict": fn.get("strict") if isinstance(fn.get("strict"), bool) else False,
-            "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
+            "parameters": _strip_top_level_combinators(
+                fn.get("parameters", {"type": "object", "properties": {}}), path=fn["name"],
+            ),
         }
         for fn in fns if _nonblank(fn.get("name"))
     ]

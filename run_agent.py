@@ -1323,7 +1323,7 @@ class AIAgent(
         )
 
     def _append_guardrail_observation(self, tool_name: str, function_args: dict, function_result: str, *,
-                                      failed: bool, tool_call_id: str = "") -> str:
+                                      failed: bool, tool_call_id: str = "", read_replay: bool = False) -> str:
         decision = self._tool_guardrails.after_call(tool_name, function_args, function_result, failed=failed)
         # Identical-call stall guards observe the RAW result (before the per-call loop suffix) and are applied
         # at result construction so tool results stay append-only / cache-safe.
@@ -1347,8 +1347,26 @@ class AIAgent(
         record_guardrail_warnings(self, decision, stall_kind if stall_notice and stall_steer is None else None)
         self._set_tool_guardrail_halt(decision)
         if stall_steer is not None:
-            # Identical-call streak / batch-cycle steer: its note IS stall_notice, riding the result
-            # of the call that reached it; the turn goes on.
+            if (
+                read_replay
+                and stall_steer.code == "identical_call_streak_steer"
+                and self._tool_guardrails.config.hard_stop_enabled
+            ):
+                # Preserve the replay path's fifth-call halt without reversing upstream's generic steer.
+                stall_steer = ToolGuardrailDecision(
+                    action="halt",
+                    code="identical_call_streak_halt",
+                    message=(
+                        f"Stopped {tool_name}: the same call with identical arguments returned the same result "
+                        f"{stall_steer.count} times in a row. Stop repeating it unchanged; use the result already "
+                        "provided or change strategy."
+                    ),
+                    tool_name=tool_name,
+                    count=stall_steer.count,
+                    signature=stall_steer.signature,
+                )
+                function_result = append_toolguard_guidance(function_result, stall_steer)
+                stall_notice = None
             self._set_tool_guardrail_halt(stall_steer)
         if stall_notice:
             function_result = append_tool_result_note(function_result, stall_notice)

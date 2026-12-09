@@ -12,7 +12,9 @@ import pytest
 
 from gateway.config import Platform, load_gateway_config
 
-PRIMARY = {Platform.DINGTALK: "DT_PRIMARY", Platform.TELEGRAM: "TG_PRIMARY"}
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
+PRIMARY = {_DINGTALK: "DT_PRIMARY", Platform.TELEGRAM: "TG_PRIMARY"}
 
 
 @pytest.fixture
@@ -51,8 +53,8 @@ def _deliver_via(platform: Platform, chat_id: str):
 
 
 def test_a_binding_lends_the_primary_bot_for_the_bound_chat_only(satellite):
-    assert _deliver_via(Platform.DINGTALK, "A") == "DT_PRIMARY"
-    assert _deliver_via(Platform.DINGTALK, "Z-not-bound") is None
+    assert _deliver_via(_DINGTALK, "A") == "DT_PRIMARY"
+    assert _deliver_via(_DINGTALK, "Z-not-bound") is None
 
 
 def test_static_routes_keep_working_next_to_bindings(satellite):

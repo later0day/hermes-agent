@@ -833,10 +833,21 @@ def maybe_start_turn_status_card(runner: Any, turn_ctx: Any, disp: Any, source: 
     if adapter is None or getattr(adapter, "SUPPORTS_TURN_STATUS_CARD", False) is not True:
         return
     from gateway.config import StreamingConfig
-    streaming = (getattr(runner.config, "streaming", None) or StreamingConfig()).enabled_for(
-        disp.resolve_display_setting(disp.user_config, disp.platform_key, "streaming"))
-    if not (disp.tool_progress_enabled or disp._thinking_enabled
-            or disp.interim_assistant_messages_enabled or streaming):
+    from gateway.session_identity import identity_of
+    platform_streaming = disp.resolve_display_setting(disp.user_config, disp.platform_key, "streaming")
+    identity = identity_of(source)
+    profile = identity.runtime_profile if identity is not None else (
+        getattr(source, "profile", None) or getattr(adapter, "_owner_profile", None))
+    streaming_config = getattr(runner.config, "streaming", None)
+    if profile in {"xcx", "mmpf"}:
+        from gateway.run_config_loaders import streaming_config_for_source
+        streaming_config = streaming_config_for_source(runner, source)
+    streaming = (streaming_config or StreamingConfig()).enabled_for(platform_streaming)
+    additional_surface = (disp.tool_progress_enabled or disp._thinking_enabled
+                          or disp.interim_assistant_messages_enabled)
+    if profile in {"xcx", "mmpf"} and streaming and not additional_surface:
+        return
+    if not (additional_surface or streaming):
         return
     preview_len = disp.resolve_display_setting(disp.user_config, disp.platform_key, "tool_preview_length", 0)
     try:

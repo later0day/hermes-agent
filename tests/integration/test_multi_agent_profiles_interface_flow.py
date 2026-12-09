@@ -9,6 +9,9 @@ from urllib.parse import quote
 
 import pytest
 
+from gateway.config import Platform
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 @pytest.fixture()
 def multi_agent_interface_env(tmp_path, monkeypatch):
@@ -165,7 +168,7 @@ def _make_runner(tmp_path):
         group_sessions_per_user=True,
         thread_sessions_per_user=False,
         multiplex_profiles=True,
-        platforms={Platform.DINGTALK: {"group_allow_admin_from": ["user-1"]}},
+        platforms={_DINGTALK: {"group_allow_admin_from": ["user-1"]}},
     )
     runner._source_agent_binding_store = SourceAgentBindingStore(
         tmp_path / "gateway-bindings.sqlite"
@@ -185,7 +188,7 @@ def _gateway_event(text: str, raw_message=None):
     return MessageEvent(
         text=text,
         source=SessionSource(
-            platform=Platform.DINGTALK,
+            platform=_DINGTALK,
             chat_id="chat-1",
             chat_type="group",
             user_id="user-1",

@@ -791,6 +791,51 @@ def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
     return [t("display.review.label_updated", label=label)] if hit else []
 
 
+def _fresh_review_tool_results(review_messages: list[dict], prior_snapshot: list[dict]):
+    existing_tool_call_ids, existing_tool_contents = _prior_tool_keys(prior_snapshot)
+    all_tool_call_ids, call_details = _collect_review_call_details(review_messages)
+    for msg in _tool_messages(review_messages):
+        tcid = msg.get("tool_call_id")
+        if tcid:
+            if tcid in existing_tool_call_ids or (all_tool_call_ids and tcid not in call_details):
+                continue
+        elif isinstance(msg.get("content"), str) and msg["content"] in existing_tool_contents:
+            continue
+        try:
+            data = json.loads(msg.get("content", "{}"))
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(data, dict) and data.get("success"):
+            yield data, call_details.get(tcid) or {}
+
+
+def collect_background_review_diffs(
+    review_messages: list[dict], prior_snapshot: list[dict]
+) -> list[dict[str, str]]:
+    from tools import skill_ledger
+
+    diffs = []
+    for data, detail in _fresh_review_tool_results(review_messages, prior_snapshot):
+        if detail.get("tool") != "skill_manage":
+            continue
+        if isinstance(data.get("results"), list):
+            results = data["results"]
+        else:
+            results = [{**data, "action": detail.get("action"), "name": detail.get("name")}]
+        for result in results:
+            if not isinstance(result, dict) or result.get("action") != "patch" or result.get("success") is not True:
+                continue
+            entry_id = str(result.get("_ledger_id") or "")
+            skill = str(result.get("name") or "")
+            if not entry_id or not skill:
+                continue
+            with suppress(Exception):
+                diff = skill_ledger.entry_unified_diff(entry_id)
+                if diff:
+                    diffs.append({"kind": "skill_diff", "skill": skill, "entry_id": entry_id, "diff": diff})
+    return diffs
+
+
 def summarize_background_review_actions(
     review_messages: list[dict], prior_snapshot: list[dict], notification_mode: str = "on"
 ) -> list[str]:
@@ -806,25 +851,9 @@ def summarize_background_review_actions(
     if mode == "off":
         return []
     verbose = mode == "verbose"
-    existing_tool_call_ids, existing_tool_contents = _prior_tool_keys(prior_snapshot)
-    all_tool_call_ids, call_details = _collect_review_call_details(review_messages)
     actions: list[str] = []
-    for msg in _tool_messages(review_messages):
-        tcid = msg.get("tool_call_id")
-        if tcid:
-            if tcid in existing_tool_call_ids or (all_tool_call_ids and tcid not in call_details):
-                continue
-        elif isinstance(msg.get("content"), str) and msg["content"] in existing_tool_contents:
-            continue
-        try:
-            data = json.loads(msg.get("content", "{}"))
-        except (json.JSONDecodeError, TypeError):
-            continue
-        # Wrapper MCP servers may return a top-level list/scalar; only dict payloads carry
-        # ``success``/``_change``.
-        if not isinstance(data, dict) or not data.get("success"):
-            continue
-        actions.extend(_action_lines(data, call_details.get(tcid) or {}, verbose))
+    for data, detail in _fresh_review_tool_results(review_messages, prior_snapshot):
+        actions.extend(_action_lines(data, detail, verbose))
     return actions
 
 
@@ -1351,12 +1380,17 @@ def _run_review_fork(
     st.review_agent = None
 
 
-def _publish_review_summary(agent: Any, actions: list[str]) -> None:
+def _publish_review_summary(agent: Any, actions: list[str], diffs: Optional[list[dict]] = None) -> None:
     summary = " · ".join(dict.fromkeys(actions))
     agent._safe_print(t("display.review.summary_cli", summary=summary))
     if agent.background_review_callback:
         with suppress(Exception):
             agent.background_review_callback(t("display.review.summary_callback", summary=summary))
+    diff_callback = getattr(agent, "background_review_diff_callback", None)
+    if diff_callback:
+        for diff in diffs or []:
+            with suppress(Exception):
+                diff_callback(diff)
 
 
 def _run_review_in_thread(
@@ -1432,7 +1466,7 @@ def _run_review_in_thread(
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
         if actions:
-            _publish_review_summary(agent, actions)
+            _publish_review_summary(agent, actions, collect_background_review_diffs(st.review_messages, messages_snapshot))
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
         if st.review_usage:
@@ -1497,6 +1531,7 @@ __all__ = [
     "_MEMORY_REVIEW_PROMPT",
     "_SKILL_REVIEW_PROMPT",
     "build_memory_write_metadata",
+    "collect_background_review_diffs",
     "load_background_review_settings",
     "spawn_background_review_thread",
     "summarize_background_review_actions",

@@ -4259,7 +4259,8 @@ def _drain_restart_safe_cron_deliveries(adapters, loop, runner=None) -> None:
                 # preserves per-profile bot ownership while lending primary adapters.
                 def _owned(name=profile_name):
                     return (getattr(runner, "_profile_bot_platforms", None) or {}).get(name)
-                profile_adapters = sched_preflight.cron_delivery_adapters(profile_adapters, _owned, adapters)
+                profile_adapters = sched_preflight.cron_delivery_adapters(
+                    profile_adapters, _owned, adapters, profile_name=profile_name)
             cron_scheduler.drain_delivery_queue(profile_adapters, loop)
 
 

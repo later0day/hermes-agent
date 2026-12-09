@@ -20,6 +20,10 @@ import threading
 import time
 from unittest.mock import patch
 
+from gateway.config import Platform
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+_WEIXIN = Platform._add_pseudo_member("weixin")
+
 
 def _wait_until(predicate, timeout=10.0, interval=0.005):
     """Block until ``predicate()`` is truthy or ``timeout`` elapses.
@@ -960,7 +964,7 @@ def test_multiplex_binding_lends_the_primary_bot_for_the_bound_chat_only(tmp_pat
     it has no binding for, fail closed."""
     from gateway.config import Platform
 
-    shared = {Platform.DINGTALK: "PRIMARY_DINGTALK", Platform.WEIXIN: "PRIMARY_WEIXIN"}
+    shared = {_DINGTALK: "PRIMARY_DINGTALK", _WEIXIN: "PRIMARY_WEIXIN"}
     default_ad, sec_ad = _run_multiplex_capture(
         tmp_path,
         profile_adapters={"home-ops": {}},
@@ -969,9 +973,9 @@ def test_multiplex_binding_lends_the_primary_bot_for_the_bound_chat_only(tmp_pat
         monkeypatch=monkeypatch,
     )
     assert default_ad is shared
-    assert sec_ad.get(Platform.DINGTALK, {"chat_id": "cidABC=="}) == "PRIMARY_DINGTALK"
-    assert sec_ad.get(Platform.DINGTALK, {"chat_id": "cidOTHER=="}) is None
-    assert sec_ad.get(Platform.WEIXIN, {"chat_id": "cidABC=="}) is None
+    assert sec_ad.get(_DINGTALK, {"chat_id": "cidABC=="}) == "PRIMARY_DINGTALK"
+    assert sec_ad.get(_DINGTALK, {"chat_id": "cidOTHER=="}) is None
+    assert sec_ad.get(_WEIXIN, {"chat_id": "cidABC=="}) is None
 
 
 def test_multiplex_secondary_with_own_adapter_never_borrows(tmp_path, monkeypatch):
@@ -981,12 +985,13 @@ def test_multiplex_secondary_with_own_adapter_never_borrows(tmp_path, monkeypatc
 
     _, sec_ad = _run_multiplex_capture(
         tmp_path,
-        profile_adapters={"home-ops": {Platform.DINGTALK: "TENANT_OWN_DINGTALK"}},
-        shared_adapters={Platform.DINGTALK: "PRIMARY_DINGTALK"},
+        profile_adapters={"home-ops": {_DINGTALK: "TENANT_OWN_DINGTALK"}},
+        shared_adapters={_DINGTALK: "PRIMARY_DINGTALK"},
         bindings=[("source:dingtalk:group:cidABC==:1", "home-ops")],
         monkeypatch=monkeypatch,
     )
-    assert sec_ad == {Platform.DINGTALK: "TENANT_OWN_DINGTALK"}
+    assert sec_ad.get(_DINGTALK) == "TENANT_OWN_DINGTALK"
+    assert sec_ad.get(_DINGTALK, {"chat_id": "cidABC=="}) == "TENANT_OWN_DINGTALK"
 
 
 def test_multiplex_binding_for_other_profile_does_not_authorize_borrow(tmp_path, monkeypatch):
@@ -996,8 +1001,9 @@ def test_multiplex_binding_for_other_profile_does_not_authorize_borrow(tmp_path,
     _, sec_ad = _run_multiplex_capture(
         tmp_path,
         profile_adapters={"home-ops": {}},
-        shared_adapters={Platform.DINGTALK: "PRIMARY_DINGTALK"},
+        shared_adapters={_DINGTALK: "PRIMARY_DINGTALK"},
         bindings=[("source:dingtalk:group:cidABC==:1", "some-other-profile")],
         monkeypatch=monkeypatch,
     )
-    assert sec_ad.get(Platform.DINGTALK, {"chat_id": "cidABC=="}) is None
+    assert _DINGTALK not in sec_ad
+    assert sec_ad.get(_DINGTALK) is None

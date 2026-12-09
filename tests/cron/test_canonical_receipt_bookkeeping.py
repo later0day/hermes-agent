@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from cron import jobs, executions, scheduler_authority
+from cron import jobs, executions, scheduler, scheduler_authority
 from hermes_cli import gateway_client
 
 
@@ -18,7 +18,39 @@ def peer(monkeypatch, call):
     monkeypatch.setattr(gateway_client, 'connect_gateway', connected)
 
 
-def test_recovered_receipt_finishes_foreign_execution_and_is_idempotent(tmp_path, monkeypatch):
+def test_iteration_handoff_survives_canonical_owner_transport(tmp_path, monkeypatch, cron_owner):
+    class Agent:
+        def __init__(self, *args, **kwargs):
+            self.session_id = kwargs['session_id']
+
+        def run_conversation(self, *args, **kwargs):
+            return {'final_response': 'checkpoint: stage two is next', 'completed': False,
+                    'failed': False, 'interrupted': False,
+                    'turn_exit_reason': 'max_iterations_reached(90/90)'}
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    monkeypatch.setattr('run_agent.AIAgent', Agent)
+    monkeypatch.setattr('hermes_cli.runtime_provider.resolve_runtime_provider', lambda **kwargs: {
+        'api_key': 'test-key', 'base_url': 'https://example.invalid/v1',
+        'provider': 'test-provider', 'api_mode': 'chat_completions'})
+    monkeypatch.setattr('tools.mcp.manager.discover_mcp_tools', list)
+    monkeypatch.setattr(scheduler, '_get_hermes_home', lambda: tmp_path)
+    monkeypatch.setattr(scheduler, 'get_fallback_chain', lambda _cfg: [])
+    monkeypatch.setattr(scheduler, '_guard_job_credential_exfil', lambda _job: None)
+    job = jobs.create_job(prompt='report', schedule='every 1h', deliver='local')
+
+    success, _, final_response, error = scheduler.run_job(job)
+
+    assert success is True and error is None
+    assert final_response == 'checkpoint: stage two is next'
+    assert job['_max_iteration_handoff'] is True
+
+
+@pytest.mark.parametrize('handoff', [False, True], ids=['natural', 'iteration_cap'])
+def test_recovered_receipt_finishes_foreign_execution_and_is_idempotent(tmp_path, monkeypatch, handoff):
     with jobs.use_cron_store(tmp_path / 'cron'):
         job = jobs.create_job(prompt='report', schedule='every 1h', deliver='local')
         execution = executions.create_execution(job['id'], source='test')
@@ -30,10 +62,15 @@ def test_recovered_receipt_finishes_foreign_execution_and_is_idempotent(tmp_path
         journal.parent.mkdir(parents=True, exist_ok=True)
         saved = json.dumps({'params': params, 'receipt': None})
         journal.write_text(saved)
-        peer(monkeypatch, lambda method, params: {'status': 'terminal', 'job': job,
-                                                 'result': [True, 'document', 'answer', None]})
+        peer(monkeypatch, lambda method, params: {
+            'status': 'terminal', 'job': job, 'result': [True, 'document', 'answer', None],
+            'job_flags': {'_max_iteration_handoff': True} if handoff else {}})
         scheduler_authority.reconcile_pending()
         assert executions.get_execution(execution['id'])['status'] == 'completed'
+        saved_job = jobs.get_job(job['id'])
+        assert saved_job['last_status'] == ('degraded' if handoff else 'ok')
+        assert saved_job['last_error'] is None
+        assert saved_job['failure_streak'] == 0
         assert not journal.exists()
         completed = jobs.get_job(job['id'])['repeat']['completed']
         journal.write_text(saved)

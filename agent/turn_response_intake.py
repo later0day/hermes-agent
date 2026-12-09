@@ -179,6 +179,14 @@ def normalize_model_response(
     # response guard can continue; another empty response may queue a fresh hint.
     agent._empty_response_retry_hint = None
     finish_reason = assistant_message.finish_reason
+    if getattr(agent, "_identical_read_replay_finalize", False) and assistant_message.tool_calls:
+        logger.warning(
+            "identical read replay finalization discarded %d unexpected tool call(s)",
+            len(assistant_message.tool_calls),
+        )
+        assistant_message.tool_calls = None
+        assistant_message.finish_reason = "stop"
+        finish_reason = "stop"
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> ResponseIntakeVerdict:
         return ResponseIntakeVerdict(

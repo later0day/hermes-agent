@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from unittest.mock import patch
 
 from agent.tool_guardrails import (
     ToolCallGuardrailConfig,
@@ -444,7 +445,7 @@ def test_supervised_task_platforms_keep_warning_only_default():
         assert cfg.hard_stop_enabled is True, platform
 
 
-def test_harness_refusals_are_not_tool_failures_on_either_classifier(tmp_path):
+def test_harness_refusals_are_not_tool_failures_on_either_classifier(tmp_path, request):
     """Every loop refusal the file tools emit (read dedup block, consecutive-read block,
     repeated-search block) carries `"error"` for the model's benefit -- exactly what the
     substring tests key on. Neither `classify_tool_failure` nor the executor's live seam
@@ -452,6 +453,9 @@ def test_harness_refusals_are_not_tool_failures_on_either_classifier(tmp_path):
     fires `repeated_exact_failure_block` over calls that never failed."""
     from agent.display import _detect_tool_failure
     from tools.file_tools import _dedup_stub_or_block, read_file_tool, search_tool
+    from terminal_backends.lifecycle import cleanup_all_environments
+
+    request.addfinalizer(cleanup_all_environments)
 
     target = tmp_path / "responses.ts"
     target.write_text("export const x = 1;\n" * 30, encoding="utf-8")
@@ -580,3 +584,47 @@ def test_rate_limited_retry_is_not_a_replay_but_stays_bounded(result, throttled,
             break
     else:
         raise AssertionError("a permanently failing endpoint must still halt or block")
+
+
+def test_successful_read_replay_is_limited_to_the_latest_consecutive_call():
+    controller = _HARD()
+    tool_name = "mcp__ops__pool_maintenance_list"
+    args = {"status": "pending", "page": 1}
+
+    with patch("tools.mcp.manager.is_mcp_tool_read_only", return_value=True, create=True):
+        assert controller.replay_successful_read(tool_name, args) is None
+        controller.after_call(tool_name, args, '{"items":[]}', failed=False)
+        controller.observe_call(tool_name, args, '{"items":[]}', tool_call_id="first", failed=False)
+        assert controller.replay_successful_read(tool_name, args) == '{"items":[]}'
+        assert controller.replay_successful_read(tool_name, {"status": "pending", "page": 2}) is None
+
+        controller.after_call("terminal", {"command": "date"}, "ok", failed=False)
+        controller.observe_call("terminal", {"command": "date"}, "ok", failed=False)
+        assert controller.replay_successful_read(tool_name, args) is None
+
+
+def test_successful_read_replay_does_not_reuse_a_result_after_same_call_failed():
+    controller = _HARD()
+    tool_name = "mcp__ops__pool_maintenance_list"
+    args = {"status": "pending"}
+
+    with patch("tools.mcp.manager.is_mcp_tool_read_only", return_value=True, create=True):
+        controller.after_call(tool_name, args, '{"items":[]}', failed=False)
+        controller.observe_call(tool_name, args, '{"items":[]}', failed=False)
+        controller.after_call(tool_name, args, '{"error":"boom"}', failed=True)
+        controller.observe_call(tool_name, args, '{"error":"boom"}', failed=True)
+
+        assert controller.replay_successful_read(tool_name, args) is None
+
+
+
+def test_mcp_replay_does_not_trust_a_custom_idempotent_name():
+    tool_name = "mcp__ops__pool_maintenance_list"
+    controller = ToolCallGuardrailController(
+        ToolCallGuardrailConfig(idempotent_tools=frozenset({tool_name}))
+    )
+    args = {"status": "pending"}
+
+    with patch("tools.mcp.manager.is_mcp_tool_read_only", return_value=False, create=True):
+        controller.observe_call(tool_name, args, '{"items":[]}', failed=False)
+        assert controller.replay_successful_read(tool_name, args) is None

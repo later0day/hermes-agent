@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import os
@@ -179,6 +180,65 @@ def test_external_worker_adopts_execution_and_runs_payload_once(
     assert not stderr_capture.exists()
 
 
+def test_external_worker_adopts_owning_ledger_after_hook_switches_home(
+    tmp_path, monkeypatch
+):
+    from cron import executions
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
+    launch_home = tmp_path / "launch"
+    owning_home = tmp_path / "owner"
+    other_home = tmp_path / "other"
+    monkeypatch.setenv("HERMES_HOME", str(launch_home))
+    monkeypatch.setattr(executions, "EXECUTIONS_FILE", None)
+    token = set_hermes_home_override(owning_home)
+    try:
+        record = executions.create_execution("job-owned", source="builtin")
+        assert executions.mark_execution_handoff_pending(record["id"]) is not None
+    finally:
+        reset_hermes_home_override(token)
+
+    payload = tmp_path / "payload-owned.json"
+    ack = tmp_path / "owned.ready"
+    payload.write_text(json.dumps({
+        "job": {"id": "job-owned", "execution_id": record["id"]},
+        "profile_home": str(owning_home),
+        "multiplex_active": True,
+    }), encoding="utf-8")
+    probe = f"""
+import json
+import sys
+from pathlib import Path
+from cron import scheduler
+from hermes_cli import env_loader, plugins
+from hermes_constants import set_hermes_home_override
+from gateway.run_startup import GatewayStartupMixin
+plugins.discover_plugins = lambda: None
+env_loader.hydrate_profile_secret_sources = lambda _home: None
+GatewayStartupMixin._register_config_hooks = lambda *_args, **_kwargs: set_hermes_home_override(Path({str(other_home)!r}))
+scheduler.run_one_job = lambda *_args, **_kwargs: True
+completed = scheduler._run_external_worker_payload(Path({str(payload)!r}), Path({str(ack)!r}))
+sys.exit(0 if completed else 1)
+"""
+    repo = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-c", probe], cwd=repo,
+        env=dict(os.environ, HERMES_HOME=str(launch_home), PYTHONPATH=str(repo)),
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(ack.read_text(encoding="utf-8"))["execution_id"] == record["id"]
+    assert not (other_home / "cron" / "executions.db").exists()
+    token = set_hermes_home_override(owning_home)
+    try:
+        persisted = executions.get_execution(record["id"])
+    finally:
+        reset_hermes_home_override(token)
+    assert persisted["status"] == "running"
+    assert persisted["handoff_pending"] == 0
+
+
 def test_external_worker_ack_is_never_observable_half_written(tmp_path, monkeypatch):
     """The gateway polls ``ack_path.exists()`` then reads it (#107184, #116164 form 1): the ack
     must appear atomically with its full body, or the parent logs "unreadable acknowledgement"
@@ -293,7 +353,7 @@ def test_external_worker_captures_owning_profile_once_for_handoff_and_child(
 ):
     from contextlib import nullcontext
     from cron import scheduler
-    from tools.process_registry import GatewayChildDispatch
+    from gateway.systemd_scope import GatewayChildDispatch
 
     homes = [tmp_path / "first", tmp_path / "second", tmp_path / "third"]
     reads = []
@@ -305,7 +365,7 @@ def test_external_worker_captures_owning_profile_once_for_handoff_and_child(
     monkeypatch.setattr(scheduler, "_get_hermes_home", next_home)
     monkeypatch.setattr(scheduler, "_fire_secret_scope", nullcontext)
     monkeypatch.setattr(
-        "tools.process_registry.restart_safe_gateway_child_argv",
+        "gateway.systemd_scope.restart_safe_gateway_child_argv",
         lambda command, *, unit_suffix, require_restart_safe_scope=False: GatewayChildDispatch(
             "scoped", ["scope", "--", *command]),
     )
@@ -316,8 +376,8 @@ def test_external_worker_captures_owning_profile_once_for_handoff_and_child(
         captured.update(kwargs)
         return dict(kwargs["extra"])
 
-    monkeypatch.setattr("tools.environments.local.build_subprocess_env", build_env)
-    monkeypatch.setattr("tools.environments.local.strip_launch_profile_env", lambda env: env)
+    monkeypatch.setattr("terminal_backends.local.build_subprocess_env", build_env)
+    monkeypatch.setattr("terminal_backends.local.strip_launch_profile_env", lambda env: env)
 
     scheduler._launch_external_cron_worker(
         {
@@ -336,6 +396,99 @@ def test_external_worker_captures_owning_profile_once_for_handoff_and_child(
     assert captured["extra"]["HERMES_HOME"] == expected
     payload_path = Path(spawned[0][0][spawned[0][0].index("--external-worker-file") + 1])
     assert payload_path.is_relative_to(tmp_path / "first" / "cron" / "external-workers")
+
+
+def test_concurrent_profile_job_cannot_rehome_another_profiles_worker(
+    tmp_path, monkeypatch
+):
+    """A selected job profile is context-local: it must not redirect a concurrent tick's payload."""
+    from contextlib import nullcontext
+
+    from cron import executions, scheduler
+    from cron.scheduler_profile import _job_profile_context
+    from cron.scheduler_provider import _profile_cron_scope
+    from gateway.systemd_scope import GatewayChildDispatch
+
+    launch_home = tmp_path / "launch"
+    owning_home = launch_home / "profiles" / "owner"
+    selected_home = launch_home / "profiles" / "support"
+    owning_home.mkdir(parents=True)
+    selected_home.mkdir(parents=True)
+    (selected_home / "cron").mkdir()
+    (selected_home / ".env").write_text("PROFILE_MARKER=1\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(launch_home))
+    monkeypatch.setattr(executions, "EXECUTIONS_FILE", None)
+    monkeypatch.setattr(scheduler, "_hermes_home", None)
+    monkeypatch.setattr(scheduler, "_fire_secret_scope", nullcontext)
+    monkeypatch.setattr(scheduler, "_wait_for_external_cron_worker", lambda *_a, **_kw: True)
+    monkeypatch.setattr(scheduler, "_record_external_cron_worker", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        "gateway.systemd_scope.restart_safe_gateway_child_argv",
+        lambda command, **_kw: GatewayChildDispatch("scoped", ["scope", "--", *command]),
+    )
+    monkeypatch.setattr(
+        "terminal_backends.local.build_subprocess_env",
+        lambda **kwargs: dict(kwargs["extra"]),
+    )
+    monkeypatch.setattr("terminal_backends.local.strip_launch_profile_env", lambda env: env)
+
+    payloads = []
+    worker_homes = []
+
+    class FakeProcess:
+        pid = 4321
+
+        @staticmethod
+        def poll():
+            return None
+
+    def popen(command, **kwargs):
+        payload_path = Path(command[command.index("--external-worker-file") + 1])
+        payload = json.loads(payload_path.read_text(encoding="utf-8"))
+        payloads.append(payload)
+        worker_homes.append(kwargs["env"]["HERMES_HOME"])
+        ack_path = Path(command[command.index("--ack-file") + 1])
+        ack_path.write_text(json.dumps({
+            "pid": 4321,
+            "execution_id": payload["job"]["execution_id"],
+        }), encoding="utf-8")
+        return FakeProcess()
+
+    monkeypatch.setattr(scheduler.subprocess, "Popen", popen)
+    profile_entered = threading.Event()
+    release_profile = threading.Event()
+
+    selected_active = []
+    owning_active = []
+
+    def hold_selected_profile():
+        with _job_profile_context("selected-job", "support"):
+            selected_active.append(scheduler._get_hermes_home())
+            profile_entered.set()
+            assert release_profile.wait(timeout=10)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        selected = pool.submit(hold_selected_profile)
+        try:
+            assert profile_entered.wait(timeout=10)
+            with _profile_cron_scope(owning_home):
+                owning_active.append(scheduler._get_hermes_home())
+                record = executions.create_execution("owned-job", source="builtin")
+                scheduler._launch_external_cron_worker({
+                    "id": "owned-job",
+                    "execution_id": record["id"],
+                    "prompt": "work",
+                })
+        finally:
+            release_profile.set()
+        selected.result(timeout=10)
+
+    assert selected_active == [selected_home.resolve()]
+    expected_home = str(owning_home.resolve())
+    assert payloads[0]["profile_home"] == expected_home
+    assert owning_active == [owning_home.resolve()]
+    assert worker_homes == [expected_home]
+    assert not (selected_home / "cron" / "executions.db").exists()
 
 
 def test_scoped_wrapper_exit_without_user_bus_names_the_cause_and_invalidates_probe(

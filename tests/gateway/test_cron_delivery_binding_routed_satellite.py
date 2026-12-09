@@ -15,8 +15,11 @@ from unittest.mock import patch
 
 import gateway.run as gateway_run
 
+from gateway.config import Platform
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
 
-def test_binding_routed_satellite_queue_row_is_delivered_by_the_primary_adapter(tmp_path, monkeypatch):
+
+def test_binding_routed_satellite_queue_row_is_delivered_by_the_primary_adapter(tmp_path, monkeypatch, request):
     import hermes_yaml as yaml
 
     from cron import delivery_queue
@@ -31,6 +34,17 @@ def test_binding_routed_satellite_queue_row_is_delivered_by_the_primary_adapter(
     (root / "config.yaml").write_text(yaml.safe_dump({"gateway": {"multiplex_profiles": True}}), encoding="utf-8")
     (satellite_home / "config.yaml").write_text(yaml.safe_dump({"model": "x"}), encoding="utf-8")
     monkeypatch.setattr("hermes_constants.get_default_hermes_root", lambda: root)
+    from gateway.platform_registry import PlatformEntry, platform_registry
+    entry = PlatformEntry(
+        name="dingtalk", label="DingTalk", adapter_factory=lambda _config: None,
+        check_fn=lambda: True, source="plugin",
+    )
+    from hermes_constants import hermes_home_key
+    for scope in {platform_registry.current_scope_key(), hermes_home_key(satellite_home)}:
+        previous = platform_registry.snapshot_registration("dingtalk", scope=scope)
+        platform_registry.register(entry, scope=scope)
+        request.addfinalizer(lambda scope=scope, previous=previous: platform_registry.restore_registration(
+            "dingtalk", (entry, None), previous, scope=scope))
     bindings_db = root / "gateway_source_agent_bindings.sqlite"
     monkeypatch.setattr("gateway.source_agent_binding.source_agent_bindings_db_path", lambda: bindings_db)
     store = SourceAgentBindingStore(db_path=bindings_db)
@@ -61,7 +75,7 @@ def test_binding_routed_satellite_queue_row_is_delivered_by_the_primary_adapter(
     try:
         with patch("gateway.outbound.send._send_to_platform", _standalone), \
              patch("cron.scheduler.load_config", return_value={"cron": {"wrap_response": False}}):
-            gateway_run._drain_restart_safe_cron_deliveries({Platform.DINGTALK: PrimaryDingTalk()}, loop, runner)
+            gateway_run._drain_restart_safe_cron_deliveries({_DINGTALK: PrimaryDingTalk()}, loop, runner)
     finally:
         loop.call_soon_threadsafe(loop.stop)
 

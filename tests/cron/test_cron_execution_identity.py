@@ -41,6 +41,18 @@ print(json.dumps({"outside": ctx.current_cron_execution(), "profile": ctx.profil
                   "executions": list_executions(job_id="probe")}, default=str))
 '''
 
+_DEGRADED_TICK = '''
+import json
+from cron import scheduler, scheduler_authority
+from cron.executions import list_executions
+from cron.jobs import get_job
+from tests.cron.conftest import owner_execution_runner
+scheduler_authority.run_canonical_job = owner_execution_runner()
+scheduler.tick(verbose=False, sync=True)
+print(json.dumps({"executions": list_executions(job_id="probe"),
+                  "job": get_job("probe")}, default=str))
+'''
+
 _HOSTED_DELIVERY_PLUGIN = '''
 import json, os
 from pathlib import Path
@@ -121,6 +133,50 @@ def test_tool_hook_in_a_ticked_job_sees_its_execution_and_none_outside(tmp_path)
     assert ident["started_at"] == execution["started_at"]
     assert ident["profile"] == report["profile"]
     assert report["outside"] is None
+
+
+def test_iteration_cap_is_degraded_after_real_cron_tool_loop(tmp_path):
+    """Only the provider is scripted: the real agent, tools, owner and bookkeeping run."""
+    from hermes_time import now
+
+    home = tmp_path / "home"
+    with FakeLLMServer(lambda _req: ToolCall("terminal", {"command": "echo cron-loop"})) as srv:
+        write_hermes_home(home, srv.base_url)
+        config_path = home / "config.yaml"
+        config_text = config_path.read_text()
+        config_path.write_text(config_text.replace(
+            "  api_max_retries: 1\n", "  api_max_retries: 1\n  max_turns: 4\n"))
+        (home / "cron").mkdir()
+        (home / "cron" / "jobs.json").write_text(json.dumps({"jobs": [{
+            "id": "probe", "name": "iteration cap probe", "prompt": "keep checking",
+            "schedule": {"kind": "interval", "minutes": 240},
+            "next_run_at": (now() - timedelta(minutes=1)).isoformat(),
+            "enabled": True, "state": "scheduled", "deliver": "local",
+            "repeat": {"times": None, "completed": 0}}]}))
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("HERMES_", "_HERMES_"))
+               and not k.endswith(("_API_KEY", "_TOKEN"))}
+        env.update(HERMES_HOME=str(home), PYTHONPATH=str(Path(__file__).resolve().parents[2]))
+        result = subprocess.run([sys.executable, "-c", _DEGRADED_TICK], env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                timeout=180, check=False)
+        requests = srv.main_requests()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads(result.stdout.strip().splitlines()[-1])
+    (execution,) = report["executions"]
+    job = report["job"]
+    # Four budgeted calls plus the agent's grace call and fallback summary.
+    assert len(requests) == 6, report
+    assert all("begin wrap-up now" not in json.dumps(request) for request in requests[:3])
+    assert sum("begin wrap-up now" in json.dumps(message)
+               for message in requests[3]["messages"]) == 1
+    assert execution["status"] == "completed"
+    assert execution["error"] is None
+    assert job["last_status"] == "degraded"
+    assert job["last_error"] is None
+    assert job["failure_streak"] == 0
+    assert "_max_iteration_handoff" not in job
 
 
 def test_hosted_hook_keeps_firing_delivery_after_ticked_job_edits_itself(tmp_path):

@@ -335,7 +335,7 @@ def profile_delivery_adapters(
     else:
         def owned() -> Any:
             return profile_bot_platforms.get(profile_name)
-    return cron_delivery_adapters(own, owned, adapters)
+    return cron_delivery_adapters(own, owned, adapters, profile_name=profile_name)
 
 
 def _misfire_grace_minutes() -> float:

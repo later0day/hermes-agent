@@ -47,6 +47,8 @@ def _settle_job_record(job_id: str, execution_id: str, delivery_error: Optional[
         status = job.get("last_status")
         if status == "delivery_queued":
             status = "delivery_failed" if delivery_error else "ok"
+        elif status == "degraded" and delivery_error:
+            status = "delivery_failed"
         if (status, delivery_error) == (job.get("last_status"), job.get("last_delivery_error")):
             return True
         job["last_status"] = status

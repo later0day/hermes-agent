@@ -6,13 +6,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { Brain, RotateCw, Save, Undo2, User } from "lucide-react";
-import { memoryApi, type MemoryDoc } from "@/lib/api-memory";
+import { Brain, RotateCw, Save, Sparkles, Undo2, User } from "lucide-react";
+import { memoryApi, type MemoryPageDoc } from "@/lib/api-memory";
 import { loadErrorCopy } from "@/lib/load-error-copy";
 import { memoryCharCount, splitMemoryEntries } from "@/lib/memory-markdown";
 import { readMemoryDraft, writeMemoryDraft } from "@/lib/memory-draft";
 import { MemoryEntryList } from "@/components/memory/MemoryEntryList";
 import { MemoryUsageBar } from "@/components/memory/MemoryUsageBar";
+import { Markdown } from "@/components/Markdown";
 import { MemoryViewToggle, type MemoryView } from "@/components/memory/MemoryViewToggle";
 import { MemoryDocTabs } from "@/components/memory/MemoryDocTabs";
 import { useSplitScrollSync } from "@/hooks/useSplitScrollSync";
@@ -39,13 +40,13 @@ import {
 /* ------------------------------------------------------------------ */
 
 interface DocMeta {
-  doc: MemoryDoc;
+  doc: MemoryPageDoc;
   icon: typeof Brain;
   title: string;
   // Fallback English strings; localized via the optional `memory` i18n section.
   descriptionFallback: string;
   placeholderFallback: string;
-  defaultLimit: number; // tools/memory_tool_store.py defaults, until the API reports the profile's own
+  defaultLimit: number | null; // tools/memory_tool_store.py defaults, until the API reports the profile's own
 }
 
 const DOCS: DocMeta[] = [
@@ -66,16 +67,29 @@ const DOCS: DocMeta[] = [
     placeholderFallback: "# What the agent knows about the user…",
     defaultLimit: 1375,
   },
+  {
+    doc: "SOUL.md",
+    icon: Sparkles,
+    title: "SOUL.md",
+    descriptionFallback: "The agent's personality, responsibilities, and operating instructions.",
+    placeholderFallback: "# How this agent should behave…",
+    defaultLimit: null,
+  },
 ];
 
 /** Localized copy for one document. ``memory`` is an optional i18n section, so a locale that omits
  *  it falls back to the English literals (the per-doc ones baked into DocMeta). */
 function memoryDocCopy(mem: Translations["memory"], meta: DocMeta) {
   const user = meta.doc === "USER.md";
+  const soul = meta.doc === "SOUL.md";
   const fill = (template: string) => template.replace("{doc}", meta.doc);
   return {
-    description: mem ? (user ? mem.userDescription : mem.memoryDescription) : meta.descriptionFallback,
-    placeholder: mem ? (user ? mem.userPlaceholder : mem.memoryPlaceholder) : meta.placeholderFallback,
+    description: soul
+      ? mem?.soulDescription ?? meta.descriptionFallback
+      : mem ? (user ? mem.userDescription : mem.memoryDescription) : meta.descriptionFallback,
+    placeholder: soul
+      ? mem?.soulPlaceholder ?? meta.placeholderFallback
+      : mem ? (user ? mem.userPlaceholder : mem.memoryPlaceholder) : meta.placeholderFallback,
     emptyLabel: mem?.empty ?? "(empty)",
     unsavedLabel: mem?.unsavedChanges ?? "Unsaved changes",
     savedMsg: fill(mem?.saved ?? "{doc} saved"),
@@ -102,7 +116,7 @@ function initialView(): MemoryView {
 /*  Single memory-document card                                        */
 /* ------------------------------------------------------------------ */
 
-function useMemoryDoc(profile: string, doc: MemoryDoc, onLoadError: () => void) {
+function useMemoryPageDoc(profile: string, doc: MemoryPageDoc, onLoadError: () => void) {
   const [text, setText] = useState("");
   const [original, setOriginal] = useState("");
   const [loading, setLoading] = useState(true);
@@ -180,7 +194,7 @@ function MemoryEditor({
   profile: string;
   view: MemoryView;
   active: boolean;
-  onStatus: (doc: MemoryDoc, status: DocStatus) => void;
+  onStatus: (doc: MemoryPageDoc, status: DocStatus) => void;
   showToast: (msg: string, kind: "success" | "error") => void;
 }) {
   const { t } = useI18n();
@@ -188,16 +202,17 @@ function MemoryEditor({
   const copy = memoryDocCopy(t.memory, meta);
   const onLoadError = useCallback(
     () => showToast(loadErrorCopy(t.common, meta.doc).title, "error"), [showToast, t, meta.doc]);
-  const state = useMemoryDoc(profile, meta.doc, onLoadError);
+  const state = useMemoryPageDoc(profile, meta.doc, onLoadError);
   const [saving, setSaving] = useState(false);
   const { text, loading } = state;
   const dirty = text !== state.original;
-  const entries = useMemo(() => splitMemoryEntries(text), [text]);
-  const used = useMemo(() => memoryCharCount(text), [text]);
+  const soul = meta.doc === "SOUL.md";
+  const entries = useMemo(() => soul ? [] : splitMemoryEntries(text), [soul, text]);
+  const used = useMemo(() => soul ? 0 : memoryCharCount(text), [soul, text]);
   const limit = state.limit ?? meta.defaultLimit;
 
   useEffect(() => {
-    onStatus(meta.doc, { ratio: loading ? null : used / limit, dirty });
+    onStatus(meta.doc, { ratio: loading || limit === null ? null : used / limit, dirty });
   }, [onStatus, meta.doc, loading, used, limit, dirty]);
 
   useEffect(() => {
@@ -244,7 +259,12 @@ function MemoryEditor({
   );
   const preview = (
     <div ref={previewRef} className={cn(view === "split" && "h-[65vh] min-h-[360px] overflow-y-auto pr-1")}>
-      <MemoryEntryList entries={entries} emptyLabel={copy.emptyLabel} charsLabel={ui.entryChars} />
+      {soul ? (
+        text ? <div className="memory-prose px-3 py-2"><Markdown content={text} /></div>
+          : <p className="px-1 py-2 text-sm text-muted-foreground">{copy.emptyLabel}</p>
+      ) : (
+        <MemoryEntryList entries={entries} emptyLabel={copy.emptyLabel} charsLabel={ui.entryChars} />
+      )}
     </div>
   );
 
@@ -266,7 +286,7 @@ function MemoryEditor({
             <RotateCw />
           </Button>
         </div>
-        {!loading && (
+        {!loading && limit !== null && (
           <MemoryUsageBar used={used} limit={limit} entries={entries.length} copy={ui} />
         )}
       </CardHeader>
@@ -292,7 +312,7 @@ function MemoryEditor({
 }
 
 /* ------------------------------------------------------------------ */
-/*  MemoryPage — MEMORY.md + USER.md editors for the scoped profile    */
+/*  MemoryPage — MEMORY.md + USER.md + SOUL.md for the scoped profile  */
 /* ------------------------------------------------------------------ */
 
 export default function MemoryPage() {
@@ -307,7 +327,7 @@ export default function MemoryPage() {
     return DOCS.some((meta) => meta.doc === stored) ? stored! : DOCS[0].doc;
   });
   const [status, setStatus] = useState<Record<string, DocStatus>>({});
-  const onStatus = useCallback((doc: MemoryDoc, next: DocStatus) => {
+  const onStatus = useCallback((doc: MemoryPageDoc, next: DocStatus) => {
     setStatus((prev) => (prev[doc]?.ratio === next.ratio && prev[doc]?.dirty === next.dirty ? prev : { ...prev, [doc]: next }));
   }, []);
   const selectDoc = useCallback((doc: string) => {

@@ -14,6 +14,8 @@ from gateway.agent_audit import (
 from gateway.config import Platform
 from gateway.session import SessionSource
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def test_redact_agent_audit_data_redacts_secret_fields_but_keeps_binding_key():
     data = {
@@ -41,7 +43,7 @@ def test_redact_agent_audit_data_redacts_secret_fields_but_keeps_binding_key():
 def test_append_agent_audit_event_writes_redacted_jsonl(tmp_path):
     audit_path = tmp_path / "audit" / "agent.jsonl"
     source = SessionSource(
-        platform=Platform.DINGTALK,
+        platform=_DINGTALK,
         chat_id="chat-1",
         chat_type="group",
         user_id="user-1",

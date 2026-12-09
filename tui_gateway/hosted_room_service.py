@@ -370,7 +370,7 @@ class HostedRoomService:
         A member's ``terminal(background=true)`` job is registered under its room session key and is not
         tied to any turn, so stopping the room's turns left dev servers / watchers running forever. Output
         is consumed so a completion notice cannot wake the dead room's session."""
-        from tools.process_registry import process_registry
+        from terminal_backends.process_registry import process_registry
 
         keys: dict[str, str] = {}
         for profile in profiles:
@@ -401,9 +401,9 @@ class HostedRoomService:
         (never starts one). Returns how many tagged processes were found running."""
         import subprocess
 
-        from tools.environments.docker import find_docker
-        from tools.process_registry import sandbox_owner_kill_command
-        from tools.terminal_scope import build_profile_terminal_scope
+        from terminal_backends.docker import find_docker
+        from terminal_backends.process_registry import sandbox_owner_kill_command
+        from terminal_backends.terminal_scope import build_profile_terminal_scope
 
         home = self.root if profile == "default" else self.root / "profiles" / profile
         if build_profile_terminal_scope(home).get("TERMINAL_ENV") != "docker" or not (docker := find_docker()):

@@ -514,19 +514,71 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         render_notification(present, platform=self._ctx.source.platform,
                             user_config=self._ctx.user_config, diagnostic=diagnostic)
 
+    @staticmethod
+    def _review_diff_card_messages(payload: dict, max_chars: int = 20000) -> list[str]:
+        skill = str(payload.get("skill") or "skill")
+        diff = str(payload.get("diff") or "")
+        if not diff:
+            return []
+
+        def render(index: int, total: int, chunk: str) -> str:
+            heading = "## Self-improvement Diff"
+            if total > 1:
+                heading += f" · {index}/{total}"
+            closing = "" if chunk.endswith("\n") else "\n"
+            return f"{heading}\n\nSkill `{skill}` patched\n\n````diff\n{chunk}{closing}````"
+
+        def split(total: int) -> list[str]:
+            capacity = max_chars - len(render(total, total, ""))
+            if capacity <= 0:
+                raise ValueError("max_chars is too small for a Diff card")
+            chunks = []
+            remaining = diff
+            while remaining:
+                size = min(capacity, len(remaining))
+                if size < len(remaining):
+                    newline = remaining.rfind("\n", 0, size)
+                    if newline >= capacity // 2:
+                        size = newline + 1
+                chunks.append(remaining[:size])
+                remaining = remaining[size:]
+            return chunks
+
+        total = 1
+        while True:
+            chunks = split(total)
+            if len(chunks) == total:
+                break
+            total = len(chunks)
+        return [render(index, total, chunk) for index, chunk in enumerate(chunks, 1)]
+
     def _make_bg_review_callbacks(self):
         """(send, release): background-review messages ("💾 Memory updated") are held until the
         adapter's post-delivery hook releases them after the main response lands."""
         from gateway.run import _interim_metadata, _non_conversational_metadata
         ctx = self._ctx
         release_evt = threading.Event()
-        pending: list[str] = []
+        pending: list[Any] = []
         pending_lock = threading.Lock()
 
         owner = self._approval_owner
         local_viewer = owner is not None and getattr(ctx.source, "platform", None) == Platform.LOCAL
 
-        def deliver(message: str) -> None:
+        def deliver(message: Any) -> None:
+            if isinstance(message, dict):
+                if (message.get("kind") != "skill_diff"
+                        or ctx.source.platform.value != "dingtalk"
+                        or getattr(ctx.source, "profile", None) != "mmpf"):
+                    return
+                for card in self._review_diff_card_messages(message):
+                    if self._status_live():
+                        self._send_status_text(
+                            card,
+                            _interim_metadata(_non_conversational_metadata(
+                                ctx._status_thread_metadata, platform=ctx.source.platform)),
+                            "background_review_diff_callback scheduling error",
+                        )
+                return
             if local_viewer and owner is not None:
                 # LocalSessionAdapter.send publishes nothing, so a local viewer only sees the
                 # summary as the in-process TUI's review.summary frame. Not generation-fenced:
@@ -551,7 +603,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             for message in queued:
                 deliver(message)
 
-        def send(message: str) -> None:
+        def send(message: Any) -> None:
             if local_viewer and owner is not None:
                 # The review fork reports from its own thread while the drain may still be
                 # settling this turn. Hold the row until the authority published the turn's
@@ -638,6 +690,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         # this turn's must-deliver notes; a managed worker arms its agent through the same helper.
         arm_surface_turn(agent, runner._consume_pending_turn_sidecar_notes(ctx.session_key), voice_turn=ctx.voice_turn)
         agent.background_review_callback, bg_release = self._make_bg_review_callbacks()
+        agent.background_review_diff_callback = agent.background_review_callback
         # Register the release hook on the adapter so base.py's finally block fires it after the
         # main response is delivered.
         if ctx._status_adapter and ctx.session_key:

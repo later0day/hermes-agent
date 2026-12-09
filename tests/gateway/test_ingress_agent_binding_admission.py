@@ -12,7 +12,9 @@ from gateway.config import Platform
 from gateway.session import SessionSource
 from tests.gateway.test_session_authorities_multiplex import _reserve_homes, _runner
 
-DING = Platform("dingtalk")
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
+DING = _DINGTALK
 
 
 @pytest.mark.asyncio

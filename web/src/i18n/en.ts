@@ -595,6 +595,8 @@ export const en: Translations = {
     userDescription: "What the agent knows about you (preferences, facts, context).",
     memoryPlaceholder: "# What this agent should remember…",
     userPlaceholder: "# What the agent knows about the user…",
+    soulDescription: "The agent's personality, responsibilities, and operating instructions.",
+    soulPlaceholder: "# How this agent should behave…",
     empty: "(empty)",
     unsavedChanges: "Unsaved changes",
     saved: "{doc} saved",

@@ -465,6 +465,8 @@ class _ManagedToolResult:
     blocked: bool
     dispatched: bool
     data_use: frozenset[str] = frozenset()
+    post_observation_notice: str = ""
+    transform_applied: bool = False
 
 
 class _ToolTimeoutResult(str):
@@ -645,6 +647,48 @@ _PRUNED_TOOL_ARGUMENTS_MESSAGE = (
 )
 
 
+_POOL_MAINTENANCE_LIST_FILTER_FIELDS = (
+    "ids", "status", "statuses", "unfinished", "assignee", "keyword", "type",
+    "created_from", "created_to", "updated_since",
+)
+_IDENTICAL_READ_REPLAY_NOTICE = (
+    "[hermes note: identical_read_replay; reused the first successful result from this turn; "
+    "no remote call was made. Process the existing data or change arguments instead of repeating the call.]"
+)
+
+
+def _mcp_tool_matches_raw_name(tool_name: str, raw_name: str) -> bool:
+    try:
+        from tools.mcp.manager import mcp_tool_matches_raw_name
+        return mcp_tool_matches_raw_name(tool_name, raw_name)
+    except Exception:
+        return False
+
+
+def _pool_maintenance_list_filter_error(args: Mapping[str, Any]) -> dict[str, str] | None:
+    def present(field: str) -> bool:
+        value = args.get(field)
+        if value is None:
+            return False
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, (list, tuple, set, dict)):
+            return bool(value)
+        return True
+
+    if any(present(field) for field in _POOL_MAINTENANCE_LIST_FILTER_FIELDS):
+        return None
+    return {
+        "error": "missing_business_filter",
+        "message": (
+            "pool_maintenance_list requires at least one business filter: "
+            + ", ".join(_POOL_MAINTENANCE_LIST_FILTER_FIELDS)
+            + ". For an explicit full listing, pass statuses=['pending', 'in_progress', 'done', 'wontfix']. "
+            "Pagination/detail-only calls are not executed."
+        ),
+    }
+
+
 def _blocked_tool_result(agent, ref: _ToolCallRef, *, block_body: dict[str, Any] | None, block_error_type: str, guardrail_decision) -> str:
     """Synthesize the result for a call blocked by scope/plugin/pruned-args (``block_body``, the
     JSON the model sees) or by guardrail policy (``guardrail_decision``) and emit its terminal post_tool_call."""
@@ -680,9 +724,17 @@ _DELETED_PROFILE_BLOCK = "This profile has been deleted; its tools are disabled.
 
 
 def _dispatch_authorized_once(
-    agent, state: _ManagedToolResult, ref: _ToolCallRef, *,
-    execute, scope_block: str | None, display_index: int | None, begin_execution,
-    authorization_gate: _ConcurrentToolAuthorizationGate | None, emit_tool_start: bool = True,
+    agent,
+    state: _ManagedToolResult,
+    ref: _ToolCallRef,
+    *,
+    execute,
+    scope_block: str | None,
+    display_index: int | None,
+    begin_execution,
+    authorization_gate: _ConcurrentToolAuthorizationGate | None,
+    emit_tool_start: bool = True,
+    allow_read_replay: bool = True,
 ) -> Any:
     """Hermes policy (scope → plugin pre-hooks → pruned-arg check → guardrails) then the one real dispatch.
 
@@ -729,6 +781,20 @@ def _dispatch_authorized_once(
             }
             block_error_type = _PRUNED_TOOL_ARGUMENTS_ERROR
 
+    if block_body is None and (
+        ref.name == "pool_maintenance_list"
+        or (
+            ref.name.startswith("mcp__")
+            and (
+                ref.name.endswith("__pool_maintenance_list")
+                or _mcp_tool_matches_raw_name(ref.name, "pool_maintenance_list")
+            )
+        )
+    ):
+        block_body = _pool_maintenance_list_filter_error(ref.args)
+        if block_body is not None:
+            block_error_type = "missing_business_filter"
+
     guardrail_decision = None
     if block_body is None:
         guardrail_decision = agent._tool_guardrails.before_call(ref.name, ref.args)
@@ -742,6 +808,19 @@ def _dispatch_authorized_once(
             agent, ref,
             block_body=block_body, block_error_type=block_error_type, guardrail_decision=guardrail_decision,
         )
+
+    replay_result = (
+        agent._tool_guardrails.replay_successful_read(ref.name, ref.args)
+        if allow_read_replay
+        else None
+    )
+    if replay_result is not None:
+        agent._identical_read_replay_finalize = True
+        _advance_start_order()
+        state.dispatched = False
+        state.post_observation_notice = _IDENTICAL_READ_REPLAY_NOTICE
+        state.transform_applied = True
+        return replay_result
 
     if ref.name == "memory":
         agent._turns_since_memory = 0
@@ -779,6 +858,7 @@ def _run_agent_tool_execution_middleware(
     begin_execution=None,
     authorization_gate: _ConcurrentToolAuthorizationGate | None = None,
     emit_tool_start: bool = True,
+    allow_read_replay: bool = True,
 ) -> _ManagedToolResult:
     """Run Relay rewrites before Hermes policy and dispatch exactly once."""
     from agent import relay_tools
@@ -798,7 +878,9 @@ def _run_agent_tool_execution_middleware(
             agent, state, _ToolCallRef(function_name, function_args, effective_task_id, tool_call_id, trace),
             execute=execute, scope_block=scope_block, display_index=display_index,
             begin_execution=begin_execution, authorization_gate=authorization_gate,
-            emit_tool_start=emit_tool_start)
+            emit_tool_start=emit_tool_start,
+            allow_read_replay=allow_read_replay,
+        )
         return state
     dispatch_lock = threading.Lock()
 
@@ -810,10 +892,16 @@ def _run_agent_tool_execution_middleware(
             state.blocked = False
             state.args = final_args
         return _dispatch_authorized_once(
-            agent, state, _ToolCallRef(function_name, final_args, effective_task_id, tool_call_id, trace),
-            execute=execute, scope_block=scope_block, display_index=display_index,
-            begin_execution=begin_execution, authorization_gate=authorization_gate,
+            agent,
+            state,
+            _ToolCallRef(function_name, final_args, effective_task_id, tool_call_id, trace),
+            execute=execute,
+            scope_block=scope_block,
+            display_index=display_index,
+            begin_execution=begin_execution,
+            authorization_gate=authorization_gate,
             emit_tool_start=emit_tool_start,
+            allow_read_replay=allow_read_replay,
         )
 
     from agent.terminal_approval_batch import bind_prepared_dispatch
@@ -1103,6 +1191,7 @@ def _commit_tool_result(
     effect_disposition,
     observed: bool = False,
     data_use: frozenset[str] = frozenset(),
+    post_observation_notice: str = "",
     error_preview: Callable[[Any], Any] = lambda result: result,
     success_log_chars: Optional[int] = None,
     verbose_text: Callable[[Any], Any] = lambda result: result,
@@ -1125,7 +1214,10 @@ def _commit_tool_result(
         if not blocked:
             function_result = agent._append_guardrail_observation(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
+                read_replay=bool(post_observation_notice),
             )
+            if post_observation_notice and isinstance(function_result, str):
+                function_result = (function_result or "") + "\n\n" + post_observation_notice
         if is_error:
             logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, error_preview(function_result))
         elif success_log_chars is not None:
@@ -1283,6 +1375,7 @@ class _ToolOutcome:
     is_error: bool
     blocked: bool
     data_use: frozenset[str] = frozenset()
+    post_observation_notice: str = ""
 
 
 def _start_order_gate_timeout(batch_timeout: float | None) -> float:
@@ -1376,6 +1469,7 @@ class _ConcurrentBatch:
         start = time.time()
         blocked = dispatched = False
         data_use: frozenset[str] = frozenset()
+        post_observation_notice = ""
         try:
             managed = _run_agent_tool_execution_middleware(
                 agent,
@@ -1393,9 +1487,11 @@ class _ConcurrentBatch:
                 begin_execution=start_gate.advance,
                 authorization_gate=self.authorization_gate,
                 emit_tool_start=resolve_invoke_tool_executor(agent, ref.name) is not None,
+                allow_read_replay=False,
             )
             result, ref.args, ref.trace = managed.result, managed.args, managed.middleware_trace
             blocked, dispatched, data_use = managed.blocked, managed.dispatched, managed.data_use
+            post_observation_notice = managed.post_observation_notice
         except _BatchAbandoned:
             logger.info("tool %s abandoned at start-order gate; skipping dispatch", ref.name)
             return None
@@ -1420,7 +1516,7 @@ class _ConcurrentBatch:
             logger.info(
                 "tool %s completed (%.2fs, %d chars)", ref.name, duration, result_chars
             )
-        return _ToolOutcome(ref, result, duration, is_error, blocked, data_use)
+        return _ToolOutcome(ref, result, duration, is_error, blocked, data_use, post_observation_notice)
 
     def run_worker(self, index: int, start_order: int) -> None:
         """Worker function executed in a thread."""
@@ -1591,6 +1687,7 @@ def _append_batch_results(agent, messages: list, effective_task_id: str, batch: 
             agent, messages, ref, function_result,
             budget=budget, tool_duration=tool_duration, is_error=is_error, blocked=blocked,
             effect_disposition=effect_disposition, observed=r is not None, data_use=r.data_use if r else frozenset(),
+            post_observation_notice=r.post_observation_notice if r else "",
             error_preview=lambda res: _multimodal_text_summary(res)[:200],
         )
         if committed is None:
@@ -1862,7 +1959,7 @@ def _publish_sequential_result(agent, messages: list, ref: _ToolCallRef, managed
     # transform_tool_result follows the observer, unless the dispatch already fired it.
     if not managed.blocked and not _execution_timed_out:
         ref.emit_post(agent, function_result, duration_ms=int(tool_duration * 1000))
-        if not transform_applied:
+        if not (transform_applied or managed.transform_applied):
             function_result = apply_transform_tool_result(
                 agent, function_name=ref.name, function_args=ref.args, result=function_result,
                 effective_task_id=ref.task_id, tool_call_id=ref.call_id,
@@ -1877,6 +1974,7 @@ def _publish_sequential_result(agent, messages: list, ref: _ToolCallRef, managed
         agent, messages, ref, function_result,
         budget=budget, tool_duration=tool_duration, is_error=_is_error_result, blocked=managed.blocked,
         effect_disposition="unknown" if _execution_timed_out else None, observed=True, data_use=managed.data_use,
+        post_observation_notice=managed.post_observation_notice,
         error_preview=lambda res: res[:200] if isinstance(res, str) and not agent.verbose_logging else res,
         success_log_chars=_result_len,
         verbose_text=_multimodal_text_summary,

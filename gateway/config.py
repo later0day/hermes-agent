@@ -302,6 +302,9 @@ class Platform(Enum):
 
     @classmethod
     def _add_pseudo_member(cls, value: str) -> "Platform":
+        existing = cls._value2member_map_.get(value)
+        if existing is not None:
+            return existing
         pseudo = object.__new__(cls)
         pseudo._value_ = value
         pseudo._name_ = value.upper().replace("-", "_").replace(" ", "_")

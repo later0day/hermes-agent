@@ -81,6 +81,7 @@ class StreamConsumerConfig:
     # (progressive editMessageText).  "off" is handled by the gateway.
     transport: str = "edit"
     chat_type: str = ""  # originating chat type; gates platform-specific drafts
+    continuous_segments: bool = False
 
 
 @dataclass
@@ -920,7 +921,8 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
 
     def _tick_ends_text(self, tick: _Tick) -> bool:
         """No more text joins this message: the turn or segment ends, or commentary resets it."""
-        return (tick.got_done or tick.got_segment_break
+        return (tick.got_done
+                or (tick.got_segment_break and not self.cfg.continuous_segments)
                 or (tick.commentary_text is not None and not self._cumulative_transport()))
 
     def _redact_settled_text(self, *, done: bool) -> int:
@@ -992,11 +994,11 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         # unlike an EDIT, which REQUIRES_EDIT_FINALIZE adapters still need a pass for.
         tick.draft_final_fresh_send = (tick.got_done and self._use_draft_streaming
                                        and self._message_id is None)
-        # Segment break finalizes so platforms needing explicit closure (e.g. AI
-        # Cards) don't leave the segment stuck loading; it closes a preamble, not the
-        # answer.
+        # Segment breaks normally finalize platforms needing explicit closure (DingTalk
+        # AI Cards); continuous mode keeps the same card open until the turn finishes.
         tick.update_visible = await self._send_or_edit(
-            display_text, finalize=tick.got_done or tick.got_segment_break,
+            display_text,
+            finalize=tick.got_done or (tick.got_segment_break and not self.cfg.continuous_segments),
             is_turn_final=tick.got_done, redacted=True)
         self._last_edit_time = time.monotonic()
         # Lines stay in _tool_progress_lines for the next compose.
@@ -1089,7 +1091,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         "__no_edit__" (platform never returned a real id — Signal, github_comment webhook)
         must keep its sentinel or every tool boundary posts a new message; the
         continuation goes out once via _send_fallback_final."""
-        if self._cumulative_transport():
+        if self._cumulative_transport() or self.cfg.continuous_segments:
             return
         await self._ceiling_segment_end(tick)
         # If the segment-break edit or send didn't land (flood control / fallback mode, or a

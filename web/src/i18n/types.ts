@@ -627,7 +627,7 @@ export interface Translations extends ForkSections {
     };
   };
 
-  // ── Memory page (MEMORY.md / USER.md editors) ──
+  // ── Memory page (MEMORY.md / USER.md / SOUL.md editors) ──
   // Optional: full locales that omit it fall back to English literals baked
   // into MemoryPage. en/zh translate it.
   memory?: {
@@ -635,6 +635,8 @@ export interface Translations extends ForkSections {
     userDescription: string;
     memoryPlaceholder: string;
     userPlaceholder: string;
+    soulDescription: string;
+    soulPlaceholder: string;
     empty: string;
     unsavedChanges: string;
     saved: string; // "{doc} saved"

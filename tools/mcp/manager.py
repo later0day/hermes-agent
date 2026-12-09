@@ -35,7 +35,7 @@ from tools.mcp.models import (
     mcp_server_enabled,
 )
 from tools.mcp.policy import _check_circuit_breaker
-from tools.mcp.schema import MCP_TOOL_NAME_PREFIX
+from tools.mcp.schema import MCP_TOOL_NAME_PREFIX, mcp_prefixed_tool_name
 
 logger = logging.getLogger("tools.mcp.client")
 _store = get_runtime_store()
@@ -788,6 +788,52 @@ def _forget_lazy_server(key) -> None:
         cached_names = _store.lazy_tool_names.pop(key, None) or []
     for tool_name in cached_names:
         _registration._deregister_mcp_tool_all_scopes(key, tool_name)
+
+
+def mcp_tool_matches_raw_name(tool_name: str, raw_name: str) -> bool:
+    """Match a registered MCP name without reversing its lossy, possibly clamped wire form."""
+    if not tool_name.startswith(MCP_TOOL_NAME_PREFIX):
+        return False
+    with _store.lock:
+        server_name = _store.tool_server_names.get(tool_name)
+        return bool(server_name and mcp_prefixed_tool_name(server_name, raw_name) == tool_name)
+
+
+def mcp_tool_raw_name(tool_name: str) -> str | None:
+    """Recover the discovered raw name, including when the registered name was clamped."""
+    if not tool_name.startswith(MCP_TOOL_NAME_PREFIX):
+        return None
+    with _store.lock:
+        server_name = _store.tool_server_names.get(tool_name)
+        if not server_name:
+            return None
+        hints = _store.tool_read_only_hints.get(_resolve_server_key(server_name), {})
+        return next(
+            (
+                raw_name
+                for raw_name in hints
+                if isinstance(raw_name, str)
+                and mcp_prefixed_tool_name(server_name, raw_name) == tool_name
+            ),
+            None,
+        )
+
+
+def is_mcp_tool_read_only(tool_name: str) -> bool:
+    """True only when the registered MCP tool has a discovered readOnlyHint of exactly True."""
+    if not tool_name.startswith(MCP_TOOL_NAME_PREFIX):
+        return False
+    with _store.lock:
+        server_name = _store.tool_server_names.get(tool_name)
+        if not server_name:
+            return False
+        hints = _store.tool_read_only_hints.get(_resolve_server_key(server_name), {})
+        return any(
+            hint is True
+            and isinstance(raw_name, str)
+            and mcp_prefixed_tool_name(server_name, raw_name) == tool_name
+            for raw_name, hint in hints.items()
+        )
 
 
 def is_mcp_tool_parallel_safe(tool_name: str) -> bool:

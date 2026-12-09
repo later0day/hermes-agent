@@ -294,6 +294,30 @@ class TestCronListStatusRendering:
         )
         assert cron_cli.Colors.GREEN not in last_run_line
 
+    def test_degraded_run_is_a_visible_warning_not_an_unknown_failure(
+        self, tmp_cron_dir, capsys, monkeypatch,
+    ):
+        monkeypatch.setattr("hermes_cli.gateway.find_gateway_pids", lambda: [1])
+        monkeypatch.setattr("hermes_cli.colors.should_use_color", lambda: True)
+        create_job(prompt="Daily digest", schedule="every 1h")
+        jobs = load_jobs()
+        jobs[0]["last_run_at"] = "2026-09-01T09:00:00+00:00"
+        jobs[0]["last_status"] = "degraded"
+        jobs[0]["last_error"] = None
+        save_jobs(jobs)
+
+        cron_command(Namespace(cron_command="list", all=True))
+        last_run_line = next(
+            line for line in capsys.readouterr().out.splitlines() if "Last run:" in line
+        )
+        assert "iteration limit reached; fallback response delivered" in last_run_line
+        assert cron_cli.Colors.YELLOW in last_run_line
+        assert cron_cli.Colors.RED not in last_run_line
+
+        issues = cron_cli._cron_doctor_issues_for_job(load_jobs()[0])
+        assert "last run reached the iteration limit; fallback response delivered" in issues
+        assert not any("unknown error" in issue for issue in issues)
+
     def test_ok_run_still_green(self, tmp_cron_dir, capsys, monkeypatch):
         monkeypatch.setattr("hermes_cli.gateway.find_gateway_pids", lambda: [1])
         monkeypatch.setattr("hermes_cli.colors.should_use_color", lambda: True)

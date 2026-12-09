@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import logging
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import pytest
 
+from tools.mcp import manager as mcp_manager
 from tools.mcp.errors import (
     InvalidMcpUrlError,
     McpCredentialsRejectedError,
@@ -119,6 +121,56 @@ def test_tool_name_sanitization_and_64_char_openai_limit() -> None:
     )
     assert len(long_name) <= 64
     assert long_name.startswith("mcp__")
+
+
+def test_registered_mcp_read_only_lookup_uses_exact_discovered_hint() -> None:
+    read_name = mcp_prefixed_tool_name("srv", "list_repos")
+    write_name = mcp_prefixed_tool_name("srv", "delete_repo")
+    lookup = getattr(mcp_manager, "is_mcp_tool_read_only", None)
+    assert callable(lookup)
+
+    store = mcp_manager._store
+    with (
+        patch.dict(store.tool_server_names, {read_name: "srv", write_name: "srv"}, clear=True),
+        patch.dict(store.tool_read_only_hints, {"srv": {"list_repos": True, "delete_repo": False}}, clear=True),
+        patch("tools.mcp.manager._resolve_server_key", return_value="srv"),
+    ):
+        assert lookup(read_name) is True
+        assert lookup(write_name) is False
+        assert lookup("mcp__srv__missing") is False
+        assert lookup("web_search") is False
+
+
+def test_registered_mcp_raw_name_lookup_recovers_clamped_discovered_name() -> None:
+    server_name = "very_long_server_name_exceeding_limits"
+    raw_name = "equally_long_tool_name_that_breaks_64_chars"
+    tool_name = mcp_prefixed_tool_name(server_name, raw_name)
+    lookup = getattr(mcp_manager, "mcp_tool_raw_name", None)
+    assert callable(lookup)
+
+    store = mcp_manager._store
+    with (
+        patch.dict(store.tool_server_names, {tool_name: server_name}, clear=True),
+        patch.dict(store.tool_read_only_hints, {"srv": {raw_name: False}}, clear=True),
+        patch("tools.mcp.manager._resolve_server_key", return_value="srv"),
+    ):
+        assert lookup(tool_name) == raw_name
+        assert lookup("mcp__srv__missing") is None
+        assert lookup("web_search") is None
+
+
+def test_registered_mcp_raw_name_match_uses_canonical_wire_name() -> None:
+    raw_name = "pool.maintenance/list"
+    tool_name = mcp_prefixed_tool_name("srv", raw_name)
+    matches = getattr(mcp_manager, "mcp_tool_matches_raw_name", None)
+    assert callable(matches)
+
+    with patch.dict(mcp_manager._store.tool_server_names, {tool_name: "srv"}, clear=True):
+        assert matches(tool_name, raw_name) is True
+        assert matches(tool_name, "pool_maintenance_list") is True
+        assert matches(tool_name, "delete_repo") is False
+        assert matches("mcp__srv__missing", raw_name) is False
+        assert matches("web_search", raw_name) is False
 
 
 def test_description_injection_scan_and_name_filter_matching(caplog: pytest.LogCaptureFixture) -> None:

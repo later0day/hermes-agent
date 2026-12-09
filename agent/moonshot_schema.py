@@ -32,6 +32,28 @@ def _empty_object_schema() -> dict[str, Any]:
     return {"type": "object", "properties": {}, "required": []}
 
 
+def _inherit_anyof_array_items(node: dict[str, Any]) -> None:
+    """Copy parent item schemas into constrained array branches Moonshot rejects without them."""
+    properties = node.get("properties")
+    branches = node.get("anyOf")
+    if not isinstance(properties, dict) or not isinstance(branches, list):
+        return
+    for branch in branches:
+        branch_properties = branch.get("properties") if isinstance(branch, dict) else None
+        if not isinstance(branch_properties, dict):
+            continue
+        for name, schema in branch_properties.items():
+            parent = properties.get(name)
+            if (
+                isinstance(schema, dict)
+                and schema.get("type") == "array"
+                and "items" not in schema
+                and isinstance(parent, dict)
+                and "items" in parent
+            ):
+                schema["items"] = copy.deepcopy(parent["items"])
+
+
 def _repair_schema(node: Any) -> Any:
     """Recursively apply the Moonshot repairs to a schema node."""
     if isinstance(node, list):
@@ -39,6 +61,7 @@ def _repair_schema(node: Any) -> Any:
     if not isinstance(node, dict):
         return node
 
+    _inherit_anyof_array_items(node)
     repaired: dict[str, Any] = {}
     for key, value in node.items():
         if key in _SCHEMA_MAP_KEYS and isinstance(value, dict):
