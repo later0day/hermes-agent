@@ -5,6 +5,8 @@
  * in the transcript must survive the resume reconciliation.
  */
 
+import { type TestInfo } from '@playwright/test'
+
 import { CORRECTION_SWITCH_TRIGGER, MOCK_REPLY } from '../../../tests-js/scripts/mock-server'
 
 import { type MockBackendFixture, setupMockBackend, waitForAppReady } from './fixtures'
@@ -43,8 +45,9 @@ async function steer(page: Page, text: string): Promise<void> {
   await composer.waitFor({ state: 'visible', timeout: 15_000 })
   await composer.click()
   await composer.type(text, { delay: 5 })
-  // The default busy-input mode interrupts the current run with the draft.
-  await expect(primary).toHaveAttribute('aria-label', 'Redirect the current run')
+  // Since "running is not busy" (3bc52fb9df) the primary keeps the Send label
+  // mid-turn; the submit engine still routes a text payload to steer.
+  await expect(primary).toHaveAttribute('aria-label', 'Send')
   await primary.click()
 }
 
@@ -66,18 +69,15 @@ async function textNodeOccurrences(page: Page, text: string): Promise<number> {
     ([expected, surfaceSelector]: [string, string]) => {
       const surfaces = document.querySelectorAll(surfaceSelector)
       const viewport = surfaces[surfaces.length - 1]?.querySelector('[data-slot="aui_thread-viewport"]')
-
       if (!viewport) {return 0}
 
       const walker = document.createTreeWalker(viewport, NodeFilter.SHOW_TEXT)
       let count = 0
-
       while (walker.nextNode()) {
         if (walker.currentNode.textContent?.includes(expected)) {
           count += 1
         }
       }
-
       return count
     },
     [text, SURFACE] as [string, string],
@@ -88,7 +88,6 @@ async function transcriptTextOrder(page: Page): Promise<string[]> {
   return page.evaluate((surfaceSelector: string) => {
     const surfaces = document.querySelectorAll(surfaceSelector)
     const viewport = surfaces[surfaces.length - 1]?.querySelector('[data-slot="aui_thread-viewport"]')
-
     if (!viewport) {return []}
 
     return Array.from(viewport.querySelectorAll<HTMLElement>('[data-role="message"], [data-message-id]'))
@@ -101,7 +100,6 @@ async function transcriptMessageOrder(page: Page): Promise<string[]> {
   return page.evaluate((surfaceSelector: string) => {
     const surfaces = document.querySelectorAll(surfaceSelector)
     const viewport = surfaces[surfaces.length - 1]?.querySelector('[data-slot="aui_thread-viewport"]')
-
     if (!viewport) {return []}
 
     return Array.from(
@@ -119,7 +117,7 @@ async function transcriptMessageOrder(page: Page): Promise<string[]> {
  * for the old text to disappear from the page (it never will).
  */
 async function openFreshDraft(page: Page, priorSessionText: string): Promise<void> {
-  await page.locator('[data-slot="sidebar"] button[aria-label="New session"]').first().click()
+  await page.locator('[data-slot="sidebar"] button[aria-label="New chat"]').first().click()
   await page.waitForFunction(
     ([priorText, surfaceSelector]: [string, string]) => {
       const surfaces = document.querySelectorAll(surfaceSelector)
@@ -156,7 +154,6 @@ async function reopenInferenceSession(page: Page): Promise<void> {
 function relevantOrder(messages: string[]): string[] {
   return messages.flatMap(message => {
     if (message.includes(ORIGINAL_PROMPT)) {return [ORIGINAL_PROMPT]}
-
     if (message.includes(CORRECTION)) {return [CORRECTION]}
 
     return []
@@ -166,9 +163,7 @@ function relevantOrder(messages: string[]): string[] {
 function steerTurnOrder(messages: string[]): string[] {
   return messages.flatMap(message => {
     if (message.includes(ORIGINAL_PROMPT)) {return [ORIGINAL_PROMPT]}
-
     if (message.includes(CORRECTION)) {return [CORRECTION]}
-
     if (message.includes(CORRECTED_REPLY)) {return [CORRECTED_REPLY]}
 
     return []
@@ -190,7 +185,7 @@ test.describe('correction session switch', () => {
     fixture = null
   })
 
-  test('keeps a live correction in place and does not duplicate its original prompt after switching sessions', async () => {
+  test('keeps a live correction in place and does not duplicate its original prompt after switching sessions', async ({}, testInfo: TestInfo) => {
     const { page } = fixture!
 
     // A blank draft does not exercise session hydration. Seed a real second
@@ -212,7 +207,7 @@ test.describe('correction session switch', () => {
     expect(orderBeforeSwitch).toEqual([ORIGINAL_PROMPT, CORRECTION])
     expect(await textNodeOccurrences(page, ORIGINAL_PROMPT)).toBe(1)
     expect(await textNodeOccurrences(page, CORRECTION)).toBe(1)
-    await page.screenshot({ path: test.info().outputPath('correction-before-session-switch.png') })
+    await page.screenshot({ path: testInfo.outputPath('correction-before-session-switch.png') })
 
     // Reproduce the observed race: switch to another persisted session while
     // the foreground tool is live, then return before its redirect settles.
@@ -231,7 +226,7 @@ test.describe('correction session switch', () => {
         timeout: 30_000,
       })
       .toEqual(orderBeforeSwitch)
-    await page.screenshot({ path: test.info().outputPath('correction-after-warm-resume.png') })
+    await page.screenshot({ path: testInfo.outputPath('correction-after-warm-resume.png') })
 
     expect(await textNodeOccurrences(page, ORIGINAL_PROMPT)).toBe(1)
     expect(await textNodeOccurrences(page, CORRECTION)).toBe(1)
@@ -248,7 +243,7 @@ test.describe('correction session switch', () => {
       .toEqual([ORIGINAL_PROMPT, CORRECTION, CORRECTED_REPLY])
   })
 
-  test('keeps an inference-time correction visible through a warm session switch', async () => {
+  test('keeps an inference-time correction visible through a warm session switch', async ({}, testInfo: TestInfo) => {
     const { mock, page } = fixture!
 
     await send(page, OTHER_SESSION_PROMPT)
@@ -267,7 +262,7 @@ test.describe('correction session switch', () => {
 
     expect(await textNodeOccurrences(page, INFERENCE_PROMPT)).toBe(1)
     expect(await textNodeOccurrences(page, INFERENCE_CORRECTION)).toBe(1)
-    await page.screenshot({ path: test.info().outputPath('inference-correction-after-warm-resume.png') })
+    await page.screenshot({ path: testInfo.outputPath('inference-correction-after-warm-resume.png') })
 
     mock.releaseHeldStream()
     await waitForTranscriptText(page, MOCK_REPLY)

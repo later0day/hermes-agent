@@ -436,7 +436,8 @@ export default function PluginsPage() {
         identifier: "",
         catalog_name: entry.name,
         force: entry.installed,
-        enable: false,
+        // A fresh catalog install turns on right away (as on Desktop); a reinstall keeps the state.
+        enable: !entry.installed,
       });
       showToast(s.installedToast.replace("{name}", r.plugin_name ?? entry.name), "success");
       if ((r.missing_env?.length ?? 0) > 0)

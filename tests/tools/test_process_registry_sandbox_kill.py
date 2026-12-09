@@ -15,7 +15,7 @@ import uuid
 
 import pytest
 
-from tools.process_registry import ProcessRegistry
+from terminal_backends.process_registry import ProcessRegistry
 
 
 class _ExecPerCommandEnv:
@@ -63,7 +63,7 @@ def test_killing_a_sandbox_job_stops_its_whole_tree(monkeypatch):
 def test_owner_tag_reaches_jobs_a_restarted_registry_forgot(monkeypatch):
     """After a host-process restart the in-memory registry is empty, but the sandbox jobs live on in a
     persistent container. The owner tag lets a sweep stop exactly one session's jobs."""
-    from tools.process_registry import sandbox_owner_kill_command
+    from terminal_backends.process_registry import sandbox_owner_kill_command
 
     env = _ExecPerCommandEnv()
     registry = ProcessRegistry()

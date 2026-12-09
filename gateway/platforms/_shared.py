@@ -405,7 +405,7 @@ def yaml_env_setter(*, fallback: bool = False, env_wins: bool = False) -> Callab
             if load is not None:
                 load.prior.setdefault(name, (current, os.getenv(marker)))
             os.environ[name] = bridged
-            os.environ[marker] = bridged_env_digest(bridged)
+            os.environ[marker] = bridged_env_digest(bridged) or ""
 
     return set_env
 

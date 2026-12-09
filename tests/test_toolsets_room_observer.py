@@ -6,7 +6,7 @@ import json
 
 import tools.room_router_tool
 from model_tools import handle_function_call
-from toolsets import TOOLSETS
+from tools.toolsets import TOOLSETS
 
 
 # ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ def test_route_dispatch_honors_pre_tool_call_guardrail(monkeypatch):
     monkeypatch.setattr("hermes_cli.plugins.invoke_hook", invoke_hook)
     monkeypatch.setattr("hermes_cli.plugins.has_hook", lambda _name: True)
     monkeypatch.setattr(
-        "model_tools.registry.dispatch",
+        "tools.calls.registry.dispatch",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             AssertionError("a blocked routing decision must not reach the handler")
         ),

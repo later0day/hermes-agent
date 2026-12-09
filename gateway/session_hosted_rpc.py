@@ -149,6 +149,12 @@ class HostedRoomAuthorityRPC:
             receipt['error'] = value['error']
         if value.get('failure_reason'):
             receipt['failure_reason'] = value['failure_reason']
+        live = self.authority.sessions.get(self.ref.session_id)
+        tools, omitted = live.event_stream.tool_records_for(row['generation']) if live is not None else ([], 0)
+        if tools:
+            receipt['tools'] = tools  # display-only: the room shows them under the reply, never to a model
+            if omitted:
+                receipt['tools_omitted'] = omitted
         callback = self.callbacks.pop(row['admission_id'], None)
         if callback is not None and notify:
             callback(receipt)

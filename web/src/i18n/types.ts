@@ -146,6 +146,7 @@ export interface Translations extends ForkSections {
     diskElevatedBanner?: string;
     /** Multi-profile host whose gateway boots standalone on a guard — optional, English fallback. */
     multiplexStandaloneBanner?: string;
+    dashboardDeprecatedBanner?: string;
     dismiss?: string;
     /** First-run shared-metrics offer — optional, English fallback. */
     sharedMetricsTitle?: string;
@@ -1155,4 +1156,19 @@ export interface Translations extends ForkSections {
   mcp?: Record<string, string>;
   webhooks?: Record<string, string>;
   system?: Record<string, string>;
+
+  // ── Channels page: catalog platforms not installed yet ──
+  channelsCatalog: {
+    title: string;
+    hint: string;
+    badgeOfficial: string;
+    badgeVerified: string;
+    disclosure: string;
+    lazyInstallsOff: string;
+    run: string;
+    install: string;
+    installing: string;
+    installed: (title: string) => string;
+    installFailed: (title: string) => string;
+  };
 }

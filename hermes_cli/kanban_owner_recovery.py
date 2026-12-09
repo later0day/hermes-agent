@@ -45,6 +45,11 @@ def _admission_row(receipt):
     return (rows[0].status, rows[0].outcome) if rows else None
 
 
+def _has_worker_pid(conn, task_id) -> bool:
+    row = conn.execute("SELECT worker_pid FROM tasks WHERE id=?", (task_id,)).fetchone()
+    return row is not None and row['worker_pid'] is not None
+
+
 def owner_reclaim_paused(conn, task_id):
     """Missing/ambiguous owner receipts never authorize another attempt."""
     receipt = _owner_receipt(conn, task_id)
@@ -58,12 +63,16 @@ def owner_reclaim_paused(conn, task_id):
             return row[1] == 'interrupted'
         if row is None or row[0] in {'queued', 'unknown'}:
             return True
-        if row[0] == 'started':
+        if not _has_worker_pid(conn, task_id):
+            # Without a submitter pid to extend or signal, release_stale_claims cannot tell a live
+            # started admission from a stranded claim; hold until adopted or settled.
+            return True
+        if row[0] == "started":
             worker = conn.execute(
                 "SELECT worker_pid, worker_started_at FROM tasks WHERE id=?", (task_id,)).fetchone()
-            if worker is not None and worker['worker_pid']:
+            if worker is not None and worker["worker_pid"]:
                 from hermes_cli.kanban_db_dispatch import _worker_alive
-                if _worker_alive(worker['worker_pid'], worker['worker_started_at']):
+                if _worker_alive(worker["worker_pid"], worker["worker_started_at"]):
                     return False
             return True
         from hermes_cli.process_identity import worker_birth

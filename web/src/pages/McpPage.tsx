@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { KeyRound, Package, Power, Server, Trash2, X, Zap } from "lucide-react";
+import { KeyRound, Package, Plus, Power, Server, Trash2, X, Zap } from "lucide-react";
 import { Badge } from "@nous-research/ui/ui/components/badge";
 import { Button } from "@nous-research/ui/ui/components/button";
 import { Select, SelectOption } from "@nous-research/ui/ui/components/select";
@@ -612,14 +612,10 @@ export default function McpPage() {
               <p>{s.noServers}</p>
               <Button
                 size="sm"
-                onClick={() =>
-                  document
-                    .getElementById("mcp-catalog")
-                    ?.scrollIntoView({ behavior: "smooth", block: "start" })
-                }
-                prefix={<Package className="h-3.5 w-3.5" />}
+                onClick={() => setCreateModalOpen(true)}
+                prefix={<Plus className="h-3.5 w-3.5" />}
               >
-                {s.browseCatalog}
+                {s.addServer}
               </Button>
             </CardContent>
           </Card>

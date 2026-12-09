@@ -11,7 +11,7 @@
  */
 
 import { host, resolveSiblingWsUrl } from '@hermes/plugin-sdk'
-import type { DisplayLease, PluginProfileRoute, RpcEvent } from '@hermes/plugin-sdk'
+import type { DisplayLease, DisplayStatus, PluginProfileRoute, RpcEvent } from '@hermes/plugin-sdk'
 
 import { retainRouteSocket } from './route-lease'
 import { resolveBotConnectionRoute } from './routing'
@@ -90,6 +90,23 @@ export function botScreenRoute(bot: RosterRow): PluginProfileRoute | string | nu
 }
 
 /**
+ * Does a gateway event originate from `bot`'s owning connection? Local/legacy
+ * events may omit `connectionId`, so `local` and `null` match each other.
+ */
+export function isEventFromBotConnection(bot: RosterRow, event: Pick<RpcEvent, 'connectionId'>): boolean {
+  const resolved = resolveBotConnectionRoute(bot)
+
+  if (resolved.status === 'owner_removed') {
+    return false
+  }
+
+  const expected = resolved.route?.connectionId ?? null
+  const actual = event.connectionId ?? null
+
+  return expected === actual || (expected === 'local' && actual === null) || (expected === null && actual === 'local')
+}
+
+/**
  * Does a `display.*` event belong to `bot`'s screen? Two hosts can share the same
  * `~/.hermes` path, so the profile key alone is ambiguous: the event must also have
  * arrived on the bot's registry connection (local/legacy events carry no tag). Before
@@ -117,10 +134,34 @@ export function isEventForBotScreen(bot: RosterRow, event: RpcEvent, profileKey:
     return false
   }
 
-  const expected = resolved.route?.connectionId ?? null
-  const actual = event.connectionId ?? null
+  return isEventFromBotConnection(bot, event)
+}
 
-  return expected === actual || (expected === 'local' && actual === null)
+/**
+ * Match a pushed `display.status` event for `bot`. Once `profileKey` is known
+ * this matches strictly by `(connection, profile_key)`; before the first status
+ * read settles it falls back to `(connection, payload.profile)` so an
+ * authoritative push can settle a retrying watch immediately.
+ */
+export function isStatusEventForBotScreen(
+  bot: RosterRow,
+  event: RpcEvent,
+  profileKey: null | string | undefined
+): boolean {
+  if (profileKey) {
+    return isEventForBotScreen(bot, event, profileKey)
+  }
+
+  const payload = event.payload as Partial<DisplayStatus> | undefined
+  const route = botScreenRoute(bot)
+
+  if (!payload?.profile_key || typeof payload.profile !== 'string' || route === null) {
+    return false
+  }
+
+  const expectedProfile = typeof route === 'string' ? route : route.targetProfile || route.profile || bot.name
+
+  return payload.profile === expectedProfile && isEventFromBotConnection(bot, event)
 }
 
 export function displayRequest<T>(bot: RosterRow, method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -142,6 +183,12 @@ export function displayRequest<T>(bot: RosterRow, method: string, params: Record
   return host.requestProfile<T>(route, method, { ...params, profile })
 }
 
+export async function tryRetainBotScreen(bot: RosterRow): Promise<(() => void) | null> {
+  const route = botScreenRoute(bot)
+
+  return route === null ? null : retainRouteSocket(route)
+}
+
 /**
  * Hold the bot's pooled gateway socket open across a `display.*` sequence. The
  * SDK disposes an inactive registry-routed socket once its request count hits
@@ -150,9 +197,7 @@ export function displayRequest<T>(bot: RosterRow, method: string, params: Record
  * routes, which never close) get a no-op release.
  */
 export async function retainBotScreen(bot: RosterRow): Promise<() => void> {
-  const route = botScreenRoute(bot)
-
-  return (route === null ? null : await retainRouteSocket(route)) ?? (() => undefined)
+  return (await tryRetainBotScreen(bot)) ?? (() => undefined)
 }
 
 /**

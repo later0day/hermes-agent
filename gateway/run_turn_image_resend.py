@@ -14,7 +14,6 @@ import re
 from typing import Optional
 
 from agent.i18n import t
-from gateway.config import Platform
 
 logger = logging.getLogger("gateway.run")
 
@@ -64,7 +63,7 @@ async def maybe_resend_recent_image(runner, event, source, session_id: str):
     Returns ``RECENT_IMAGE_RESEND_NOT_HANDLED`` when this is not a resend request or the platform
     lacks support; ``None`` after a successful re-delivery; otherwise a notice to send back.
     """
-    if source.platform != Platform.DINGTALK or not wants_recent_image_resend(event.text):
+    if source.platform.value != "dingtalk" or not wants_recent_image_resend(event.text):
         return RECENT_IMAGE_RESEND_NOT_HANDLED
     adapter = runner._delivery_adapter_for(source)
     session_db = getattr(runner, "_session_db", None)

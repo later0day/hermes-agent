@@ -43,7 +43,6 @@ async function queue(page: Page, text: string): Promise<void> {
 async function transcriptMessageOrder(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const viewport = document.querySelector('[data-slot="aui_thread-viewport"]')
-
     if (!viewport) {return []}
 
     return Array.from(viewport.querySelectorAll<HTMLElement>('[data-role="user"], [data-role="assistant"]'))
@@ -55,9 +54,7 @@ async function transcriptMessageOrder(page: Page): Promise<string[]> {
 function steerTurnOrder(messages: string[]): string[] {
   return messages.flatMap(message => {
     if (message.includes(ACTIVE_PROMPT)) {return [ACTIVE_PROMPT]}
-
     if (message.includes(STEER_PROMPT)) {return [STEER_PROMPT]}
-
     if (message.includes(MOCK_REPLY)) {return [MOCK_REPLY]}
 
     return []

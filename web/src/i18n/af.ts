@@ -1131,4 +1131,17 @@ export const af: Translations = {
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
   },
+  channelsCatalog: {
+    title: "Beskikbaar om te installeer",
+    hint: "Boodskapplatforms uit die Hermes-inpropkatalogus. Installering voeg die inprop by en aktiveer dit, en maak dan die opstelling oop.",
+    badgeOfficial: "Amptelik",
+    badgeVerified: "Geverifieer",
+    disclosure: "Openbaarmaking:",
+    lazyInstallsOff: "Outomatiese inprop-installasies is af (security.allow_lazy_installs).",
+    run: "Voer uit:",
+    install: "Installeer",
+    installing: "Installeer tans…",
+    installed: (title: string) => `${title} geïnstalleer. Voer sy geloofsbriewe in om dit te koppel.`,
+    installFailed: (title: string) => `Kon nie ${title} installeer nie`,
+  },
 };

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import sys
 import time
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from plugins.platforms.weixin import adapter as weixin
 from hermes_cli.web_routers import weixin_onboarding as wx
 
 TOKEN = "BOT-TOKEN-SHOULD-NEVER-LEAK"
@@ -24,10 +27,30 @@ def _client():
     return client
 
 
+def test_adapter_resolves_through_the_platform_registry(monkeypatch):
+    module = ModuleType("hermes_plugins.weixin__profile_test.adapter")
+
+    def adapter_factory():
+        pass
+
+    adapter_factory.__module__ = module.__name__
+    discovered = []
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr("hermes_cli.plugins.discover_plugins", lambda: discovered.append(True))
+    monkeypatch.setattr(
+        "gateway.platform_registry.platform_registry.get",
+        lambda name: SimpleNamespace(adapter_factory=adapter_factory) if name == "weixin" else None,
+    )
+
+    assert wx._weixin_adapter() is module
+    assert discovered == [True]
+
+
 @pytest.fixture()
 def ilink(monkeypatch):
-    """Scripted iLink: each poll pops the next status; create_qr counts refreshes."""
-    state = {"statuses": [], "creates": 0, "restarts": []}
+    """Scripted official-plugin adapter: each poll pops the next status."""
+    state = {"statuses": [], "creates": 0, "restarts": [], "saved": []}
+    weixin = ModuleType("hermes_plugins.weixin.adapter")
 
     async def create_qr(*, bot_type="3"):
         state["creates"] += 1
@@ -37,15 +60,38 @@ def ilink(monkeypatch):
     async def poll_qr(qrcode, *, base_url="https://ilink.test"):
         return dict(state["statuses"].pop(0)) if state["statuses"] else {"status": "wait"}
 
-    monkeypatch.setattr(weixin, "weixin_create_qr", create_qr)
-    monkeypatch.setattr(weixin, "weixin_poll_qr", poll_qr)
-    monkeypatch.setattr(weixin, "check_weixin_requirements", lambda: True)
+    def save_account(hermes_home, *, account_id, token, base_url, user_id=""):
+        path = Path(hermes_home) / "weixin" / "accounts" / f"{account_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"token": token, "base_url": base_url, "user_id": user_id}))
+        state["saved"].append(account_id)
+
+    monkeypatch.setattr(weixin, "weixin_create_qr", create_qr, raising=False)
+    monkeypatch.setattr(weixin, "weixin_poll_qr", poll_qr, raising=False)
+    monkeypatch.setattr(weixin, "check_weixin_requirements", lambda: True, raising=False)
+    monkeypatch.setattr(weixin, "save_weixin_account", save_account, raising=False)
+
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    class AdapterFactory:
+        pass
+
+    AdapterFactory.__module__ = weixin.__name__
+    entry = PlatformEntry(name="weixin", label="Weixin", adapter_factory=AdapterFactory, check_fn=lambda: True, source="plugin")
+    scope = platform_registry.current_scope_key()
+    previous = platform_registry.snapshot_registration("weixin", scope=scope)
+    monkeypatch.setitem(sys.modules, weixin.__name__, weixin)
+    monkeypatch.setattr("hermes_cli.plugins.discover_plugins", lambda *args, **kwargs: None)
+    platform_registry.register(entry, scope=scope)
     monkeypatch.setattr(wx, "_restart_gateway_after", lambda profile, **kw: (
         state["restarts"].append(profile) or {"restart_started": True, "restart_action": "gateway-restart"}))
     monkeypatch.setattr(wx.time, "sleep", lambda _s: None)
     wx._weixin_onboarding_sessions.clear()
-    yield state
-    wx._weixin_onboarding_sessions.clear()
+    try:
+        yield state
+    finally:
+        wx._weixin_onboarding_sessions.clear()
+        platform_registry.restore_registration("weixin", (entry, None), previous, scope=scope)
 
 
 def _wait_status(client, pairing_id, want, timeout=5.0):
@@ -83,6 +129,7 @@ def test_full_flow_links_account_and_never_exposes_the_token(ilink):
     assert "WEIXIN_ACCOUNT_ID=bot@im" in env and f"WEIXIN_TOKEN={TOKEN}" in env
     assert "WEIXIN_BASE_URL=https://shard.test" in env
     assert list((get_hermes_home() / "weixin").rglob("*")), "account credential file was not written"
+    assert ilink["saved"] == ["bot@im"]
     # The channel list reports only that an account is linked.
     platforms = client.get("/api/messaging/platforms").json()
     platforms = platforms if isinstance(platforms, list) else platforms.get("platforms", [])

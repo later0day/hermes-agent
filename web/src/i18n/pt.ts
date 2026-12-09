@@ -1132,4 +1132,17 @@ export const pt: Translations = {
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
   },
+  channelsCatalog: {
+    title: "Disponível para instalar",
+    hint: "Plataformas de mensagens do catálogo de plugins do Hermes. Instalar uma adiciona e ativa o plugin e depois abre a configuração.",
+    badgeOfficial: "Oficial",
+    badgeVerified: "Verificado",
+    disclosure: "Aviso:",
+    lazyInstallsOff: "As instalações automáticas de plugins estão desativadas (security.allow_lazy_installs).",
+    run: "Execute:",
+    install: "Instalar",
+    installing: "Instalando…",
+    installed: (title: string) => `${title} instalado. Insira as credenciais para conectá-lo.`,
+    installFailed: (title: string) => `Não foi possível instalar ${title}`,
+  },
 };

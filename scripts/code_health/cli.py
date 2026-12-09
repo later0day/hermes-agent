@@ -54,7 +54,7 @@ def parse_switch(text: str) -> str:
             continue
         if any(isinstance(t, ast.Name) and t.id == "ENFORCEMENT" for t in targets):
             found = node.value.value if isinstance(node.value, ast.Constant) else None
-    return found if found in _MODES else "blocking"
+    return found if isinstance(found, str) and found in _MODES else "blocking"
 
 
 def enforcement(repo: Path, rev: str) -> str:
@@ -75,7 +75,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _report(repo: Path, head: str | None) -> int:
     paths = [p for p in gitio.tracked_files(repo, head) if in_scope(p)]
-    measurer = Measurer(repo, resolve_ruff(repo), known_env=gitio.known_env_names(repo, head))
+    measurer = Measurer(repo, resolve_ruff(repo), known_env=gitio.known_env_names(repo, head),
+                        first_party=gitio.first_party_names(repo, head))
     print(summarize_tree(measurer.measure(head, paths)))
     return 0
 
@@ -144,12 +145,15 @@ def run(repo: Path, base: str | list[str], head: str | None, as_json: bool = Fal
     needs_ruff = any(p.endswith(".py") for p in (*head_paths, *(p for paths in base_paths.values() for p in paths)))
     ruff = resolve_ruff(repo) if needs_ruff else []
     known_env = set().union(*(gitio.known_env_names(repo, base) for base in bases))
-    head_m = Measurer(repo, ruff, known_env=known_env).measure(head, head_paths)
-    moves = gitio.tree_moves(repo, head)
+    first_party = set().union(*(gitio.first_party_names(repo, rev) for rev in [*bases, head]))
+    head_m = Measurer(repo, ruff, known_env=known_env, first_party=first_party).measure(head, head_paths)
     groups = []
     for base in bases:
-        base_m = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, base)).measure(base, base_paths[base])
-        groups.append(compare(base_m, head_m, changes[base], moves))
+        base_measurer = Measurer(
+            repo, ruff, known_env=gitio.known_env_names(repo, base),
+            first_party=gitio.first_party_names(repo, base) | gitio.first_party_names(repo, head))
+        base_m = base_measurer.measure_base(base, base_paths[base])
+        groups.append(compare(base_m, head_m, changes[base], gitio.module_moves(repo, head, changes[base])))
     findings = _common_findings(groups, head_m)
     apply_allows(findings, head_m)
     blocking, advisory = verdict(findings)
