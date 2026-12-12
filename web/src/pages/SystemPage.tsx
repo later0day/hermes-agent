@@ -219,12 +219,6 @@ function updateMessage(message: string, s: SystemStrings): string {
   return message === "You're on the latest version." ? s.updateUpToDate : message;
 }
 
-function debugShareToast(res: { urls: Record<string, unknown>; redacted?: boolean }, s: SystemStrings): string {
-  const n = Object.keys(res.urls).length;
-  const uploaded = (n === 1 ? s.debugShareUploadedOne : s.debugShareUploadedMany).replace("{n}", String(n));
-  return uploaded + (res.redacted ? s.debugShareRedactedSuffix : "");
-}
-
 const MEMORY_STATUS_LABEL: Record<MemoryProviderInfo["status"], keyof SystemStrings> = {
   ready: "memStatusReady",
   needs_config: "memStatusNeedsConfig",
@@ -295,8 +289,8 @@ function PortalSection({ portal, s }: { portal: PortalStatus | null; s: SystemSt
   );
 }
 
-/** "Generate share link" + the consent dialog: the backend refuses an unconfirmed upload, so
- *  nothing leaves the machine until the user confirms what the public paste contains. */
+/** "Send to Nous" + the consent dialog: the backend refuses an unconfirmed upload, so nothing
+ *  leaves the machine until the user confirms what goes privately to the Nous team. */
 interface DebugShareButtonProps {
   sharing: boolean;
   onConfirm: () => void;
@@ -325,14 +319,14 @@ function DebugShareButton({
         }
         onClick={() => setOpen(true)}
       >
-        {sharing ? s.uploading : s.generateShareLink}
+        {sharing ? s.sending : s.sendToNous}
       </Button>
       <ConfirmDialog
         open={open}
-        title="Upload debug report to a public paste?"
-        description="Uploads a summary to a public paste service: Hermes, Python and OS versions, connected platform and toolset names, config key names (no values) and warning/error counts. It contains no log lines or message text. Pastes auto-delete after 6 hours; if paste.rs is unreachable, the dpaste.com fallback keeps them public for 1 day and they cannot be deleted early."
+        title={s.debugShareConfirmTitle}
+        description={s.debugShareConfirmDescription}
         destructive
-        confirmLabel="Upload"
+        confirmLabel={s.sendToNous}
         cancelLabel={cancelLabel}
         onCancel={() => setOpen(false)}
         onConfirm={() => {
@@ -675,9 +669,9 @@ export default function SystemPage() {
   };
 
   // ── Debug share ────────────────────────────────────────────────────
-  // Unlike the fire-and-forget ops above, `debug share` produces shareable
-  // paste URLs that are the whole point — so we surface them as real,
-  // copyable links rather than a log tail.
+  // Unlike the fire-and-forget ops above, `debug share --nous` returns the
+  // staff-only link / reference ID the user hands to support, so we surface
+  // them as copyable values rather than a log tail.
   const [sharing, setSharing] = useState(false);
   const [shareResult, setShareResult] = useState<DebugShareResponse | null>(
     null,
@@ -703,9 +697,8 @@ export default function SystemPage() {
     setSharing(true);
     setShareResult(null);
     try {
-      const res = await api.runDebugShare();
-      setShareResult(res);
-      showToast(debugShareToast(res, s), "success");
+      setShareResult(await api.runDebugShare());
+      showToast(s.debugShareSent, "success");
     } catch (e) {
       showToast(s.debugShareFailed.replace("{error}", errorMessage(e)), "error");
     } finally {
@@ -1458,9 +1451,9 @@ export default function SystemPage() {
           </CardContent>
         </Card>
 
-        {/* Debug share — uploads the allowlisted public summary, returns shareable
-            links. Separated from the buttons above because its output is
-            persistent, copyable URLs, not a fire-and-forget log tail. */}
+        {/* Debug share — `hermes debug share --nous`: full logs go privately to
+            Nous storage. Separated from the buttons above because its output is
+            a copyable staff link / reference ID, not a fire-and-forget log tail. */}
         <Card>
           <CardContent className="flex flex-col gap-3 py-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1469,9 +1462,9 @@ export default function SystemPage() {
                 <div className="flex flex-col">
                   <span className="text-sm font-medium">{s.shareDebug}</span>
                   <span className="text-xs text-muted-foreground max-w-prose">
-                    Uploads a summary (versions, config key names, error counts; no log lines or message text)
-                    to a public paste and returns a link for the Hermes team. Pastes auto-delete after 6 hours.
-                    Full logs go only to private storage via <code>hermes debug share --nous</code>.
+                    {s.shareDebugHint}
+                    <code>hermes debug share --nous</code>
+                    {s.shareDebugHintAfter}
                   </span>
                 </div>
               </div>
@@ -1485,79 +1478,44 @@ export default function SystemPage() {
 
             {shareResult && (
               <div className="flex flex-col gap-2 border-t border-border pt-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Badge tone="success">{s.uploaded}</Badge>
-                    {shareResult.redacted ? (
-                      <Badge tone="outline">{s.redacted}</Badge>
-                    ) : (
-                      <Badge tone="warning">{s.notRedacted}</Badge>
-                    )}
-                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Clock className="h-3 w-3" />
-                      {s.autoDeletesIn.replace(
-                        "{n}",
-                        String(Math.round(shareResult.auto_delete_seconds / 3600)),
-                      )}
-                    </span>
-                  </div>
-                  {Object.keys(shareResult.urls).length > 1 && (
-                    <Button
-                      size="sm"
-                      ghost
-                      prefix={
-                        copiedLabel === "__all__" ? (
-                          <Check className="h-3.5 w-3.5" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )
-                      }
-                      onClick={() =>
-                        void copyToClipboard(
-                          Object.entries(shareResult.urls)
-                            .map(([label, url]) => `${label}: ${url}`)
-                            .join("\n"),
-                          "__all__",
-                        )
-                      }
-                    >
-                      {s.copyAll}
-                    </Button>
-                  )}
-                </div>
-
-                {Object.entries(shareResult.urls).map(([label, url]) => (
-                  <div
-                    key={label}
-                    className="flex items-center gap-2 bg-background/50 border border-border px-3 py-2"
-                  >
-                    <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="font-mono text-xs shrink-0 w-24 truncate text-muted-foreground">
-                      {label}
-                    </span>
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-mono text-xs truncate flex-1 text-primary hover:underline"
-                    >
-                      {url}
-                    </a>
-                    <Button
-                      ghost
-                      size="icon"
-                      aria-label={s.copyLink.replace("{label}", label)}
-                      onClick={() => void copyToClipboard(url, label)}
-                    >
-                      {copiedLabel === label ? <Check /> : <Copy />}
-                    </Button>
-                  </div>
-                ))}
-
-                {shareResult.failures.length > 0 && (
-                  <span className="text-xs text-destructive">
-                    {s.uploadFailures.replace("{failures}", shareResult.failures.join("; "))}
+                <div className="flex items-center gap-2">
+                  <Badge tone="success">{s.sentToNous}</Badge>
+                  <Badge tone="outline">{s.redacted}</Badge>
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Clock className="h-3 w-3" />
+                    {s.autoDeletesAfter14Days}
                   </span>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {s.debugShareResultHint}
+                </span>
+
+                {(
+                  [
+                    [s.debugShareStaffLink, shareResult.view_url],
+                    [s.debugShareReferenceId, shareResult.upload_id],
+                  ] as const
+                ).map(([label, value]) =>
+                  value ? (
+                    <div
+                      key={label}
+                      className="flex items-center gap-2 bg-background/50 border border-border px-3 py-2"
+                    >
+                      <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span className="font-mono text-xs shrink-0 w-24 truncate text-muted-foreground">
+                        {label}
+                      </span>
+                      <span className="font-mono text-xs truncate flex-1">{value}</span>
+                      <Button
+                        ghost
+                        size="icon"
+                        aria-label={s.copyValue.replace("{label}", label)}
+                        onClick={() => void copyToClipboard(value, label)}
+                      >
+                        {copiedLabel === label ? <Check /> : <Copy />}
+                      </Button>
+                    </div>
+                  ) : null,
                 )}
               </div>
             )}

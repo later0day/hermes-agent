@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -16,8 +16,8 @@ from persistence import AuthorityRefusal, JsonValue, SessionId
 from persistence.authority.vocabulary import OwnerRule
 from persistence.conversation.sessions import TitleConflict, sanitize_title
 from persistence.gateway.hosted_rooms import (
-    AuthorityConflictError, EventConflictError, EventCursorConflictError, HostedMemberGuard, HostedOwnerClaim,
-    HostedPlacement, HostedRoomError, HostedRoomRefusal, RoomConflictError, RoomHeldGrantsPendingError,
+    AuthorityConflictError, AuthoritySupersededError, EventConflictError, EventCursorConflictError, HostedMemberGuard,
+    HostedOwnerClaim, HostedPlacement, HostedRoomError, HostedRoomRefusal, RoomConflictError, RoomHeldGrantsPendingError,
     RoomHistoryExpiredError, RoomMembershipBusyError, RoomMembershipConflictError, RoomNotFoundError, RoomProbeUnavailableError,
 )
 from session_rules.hosted_rooms import (
@@ -777,23 +777,6 @@ class SQLiteHostedRoomRepository:
                 payload_json=payload_json, authority_gateway_id=authority_gateway_id, authority_epoch=authority_epoch,
                 expected_latest_seq=expected_latest_seq, control_reserve=control_reserve, now=now), immediate=True)
 
-    def append_event_with_sidecar(self, *, placement: HostedPlacement, room_id: str, event_id: str, kind: str, actor: Mapping[str, str], payload_json: str, authority_gateway_id: str, authority_epoch: int, write_sidecar: Callable[[sqlite3.Connection], None], now: float | None = None) -> Mapping[str, JsonValue]:
-        """Append an event and its install-specific SQL sidecar in one transaction."""
-        normalized_actor = dict(actor)
-        actor_json = _actor_json(normalized_actor)
-        now = _now(now)
-
-        def write(conn: sqlite3.Connection) -> dict[str, Any]:
-            write_sidecar(conn)
-            return _append_locked(
-                conn, room_id=room_id, event_id=event_id, kind=kind, actor=normalized_actor,
-                actor_json=actor_json, payload_json=payload_json,
-                authority_gateway_id=authority_gateway_id, authority_epoch=authority_epoch,
-                expected_latest_seq=None, control_reserve=False, now=now)
-
-        with translated():
-            return self._files._hosted_write(placement, write, immediate=True)
-
     # The caller validates the room, event id and authority first; the omitted routing, the record's rules, the lead
     # check and the retry comparison all resolve inside the append's write.
     def save_room_settings(self, *, placement: HostedPlacement, room_id: str, event_id: str, purpose: str, notes: str, routing: str | None, lead_member_id: str | None, seated_member_ids: Collection[str], authority_gateway_id: str, authority_epoch: int, now: float | None = None) -> Mapping[str, JsonValue]:
@@ -858,6 +841,52 @@ class SQLiteHostedRoomRepository:
                 conn, _SELECT_EVENT, (room_id, "system:room-disbanded"), "room disband event could not be reloaded")
             _prune_disbanded_rooms_locked(conn, now=now, max_gateway_event_bytes=MAX_GATEWAY_EVENT_BYTES)
             return {"room_id": room_id, "disbanded_at": now, "idempotent": False, "event": _event_from_row(event)}
+        with translated():
+            return self._files._hosted_write(placement, write, immediate=True)
+
+    # Fences a verified authority transfer behind a compare-and-swap epoch; replays idempotently until superseded.
+    def claim_authority(
+        self, *, placement: HostedPlacement, room_id: str, expected_gateway_id: str, expected_epoch: int,
+        new_gateway_id: str, event_id: str, now: float | None = None,
+    ) -> Mapping[str, JsonValue]:
+        now = _now(now)
+        target_epoch = expected_epoch + 1
+        claim_actor_json = _system_actor_json("authority-control")
+        claim_payload_json = _claim_payload_json(expected_gateway_id, new_gateway_id, target_epoch)
+
+        def write(conn: sqlite3.Connection) -> dict[str, Any]:
+            row = _room_row(
+                conn, """SELECT authority_gateway_id, authority_epoch, next_seq, event_bytes
+                    FROM hosted_rooms WHERE room_id=? AND disbanded_at IS NULL""", (room_id,), room_id)
+            existing_event = _load_event(conn, room_id, event_id)
+            idempotent = existing_event is not None
+            if idempotent:
+                if _event_content(existing_event) != (
+                    "authority.claimed", claim_actor_json, target_epoch, claim_payload_json):
+                    raise EventConflictError("event_id already exists with different content")
+                if str(row["authority_gateway_id"]) != new_gateway_id or int(row["authority_epoch"]) != target_epoch:
+                    raise AuthoritySupersededError("authority claim succeeded but was later superseded")
+            else:
+                _require_authority(row, expected_gateway_id, expected_epoch, "hosted room authority changed")
+                claim_bytes = _insert_event(
+                    conn, row, room_id, int(row["next_seq"]), event_id, "authority.claimed", claim_actor_json,
+                    target_epoch, claim_payload_json, now, allow_control=True)
+                _fenced_update(conn, """UPDATE hosted_rooms SET authority_gateway_id=?,
+                authority_epoch=authority_epoch+1, next_seq=next_seq+1,
+                event_bytes=event_bytes+?, revision=revision+1, updated_at=? WHERE room_id=?
+                AND disbanded_at IS NULL AND authority_gateway_id=? AND authority_epoch=?""",
+                    (new_gateway_id, claim_bytes, now, room_id, expected_gateway_id, expected_epoch),
+                    AuthorityConflictError("hosted room authority changed"))
+                existing_event = _load_event(conn, room_id, event_id)
+            state_row = _reload(
+                conn, """SELECT room_id, name, members_json, authority_gateway_id, authority_epoch, next_seq,
+                    revision, created_at, updated_at FROM hosted_rooms WHERE room_id=?""", (room_id,),
+                "claimed room could not be reloaded")
+            if existing_event is None:  # pragma: no cover - both claim paths set it
+                raise RuntimeError("authority claim event could not be reloaded")
+            return {
+                **_room_from_row(state_row, idempotent=idempotent),
+                "claim_event": _event_from_row(existing_event, idempotent=idempotent)}
         with translated():
             return self._files._hosted_write(placement, write, immediate=True)
 

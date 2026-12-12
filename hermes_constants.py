@@ -144,10 +144,22 @@ def _hermes_root_of(native_home: Path, env_path: Path | None) -> Path:
 
 def profile_layout_root(env_path: Path) -> Path:
     """Strip a named-profile suffix without rewriting an unrelated home or a plain root alias."""
-    home = env_path
-    if os.pardir in env_path.parts and "\0" not in str(env_path):
-        home = Path(_apply_pardir(str(env_path)))
+    home = _profile_layout_home(env_path)
     return home.parent.parent if home.parent.name == "profiles" else env_path
+
+
+def profile_layout_name(env_path: Path) -> str | None:
+    """The ``<name>`` of the ``profiles/<name>`` suffix :func:`profile_layout_root` strips, or None:
+    ``<root>/profiles/x/../w`` and ``<root>/profiles/w/sub/..`` are both ``w``."""
+    home = _profile_layout_home(env_path)
+    return home.name if home.parent.name == "profiles" else None
+
+
+def _profile_layout_home(env_path: Path) -> Path:
+    """*env_path* with its ``..`` applied as the OS applies them; unchanged without ``..``."""
+    if os.pardir in env_path.parts and "\0" not in str(env_path):
+        return Path(_apply_pardir(str(env_path)))
+    return env_path
 
 
 _ENV_REFERENCE = re.compile(r"%([^%]+)%|\$\{([^}]+)\}|\$([A-Za-z0-9_-]+)")
@@ -391,7 +403,9 @@ def named_profile_home(path: str | Path) -> Path | None:
     Requires ``<name>`` not to start with ``.`` and the ``profiles`` parent to be a real Hermes home;
     a default home whose path merely contains a ``profiles`` segment is not a named profile.
     """
-    current = Path(path)
+    current = path if isinstance(path, Path) else Path(path)  # the caller's own: mkdir reads its parts next
+    if os.pardir in current.parts and "\0" not in str(current):  # x/../w is w: the walk reads parents as text
+        current = Path(_apply_pardir(str(current)))
     for candidate in (current, *current.parents):
         if (candidate.parent.name == "profiles" and not candidate.name.startswith(".")
                 and _is_hermes_profiles_root(candidate.parent)):
@@ -604,27 +618,35 @@ def mkdir_under_hermes_home(path: str | Path) -> Path:
 
     A named home is never created, even when a delete or rename lands after the liveness check:
     a descendant then raises ``FileNotFoundError``, and the home as *path* is left missing for the
-    caller's write to fail. Default and custom homes keep ``parents=True``.
+    caller's write to fail. Default and custom homes keep ``parents=True``; a *path* spelled through
+    ``..`` is created as :func:`_mkdir_through_pardir` walks it, so the ``..`` cannot reach another profile.
     """
     target = Path(path)
     home = assert_named_profile_home_live(target)
     # Lazy so this module still imports alone; hermes_dir_acl (stdlib only) ships beside it in every
     # closure that creates home dirs, and a missing copy fails loudly instead of silently skipping the
     # elevated grant (tests/pm/test_bootstrap_import_closure.py).
-    from hermes_dir_acl import make_user_dir, repair_user_dir
-    if home is None:
+    from hermes_dir_acl import make_user_dir
+    if os.pardir in target.parts:  # with or without a named home: parents=True would make a missing one
+        _mkdir_through_pardir(home, target)
+    elif home is None:
         make_user_dir(target, parents=True, exist_ok=True)
     elif target != home:
         _mkdir_below_home(home, target)
     else:
-        try:
-            is_dir = stat.S_ISDIR(home.stat().st_mode)
-        except FileNotFoundError:
-            return target
-        if not is_dir:
-            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(home))
-        repair_user_dir(home)
+        with contextlib.suppress(FileNotFoundError):  # a home deleted since the check stays missing
+            _repair_found_home(home)
     return target
+
+
+def _repair_found_home(home: Path) -> None:
+    """Repair the named *home* where it is found, never make it: ``EEXIST`` when it is not a
+    directory; when it cannot be reached, the stat's own error with its errno (``ENOENT``,
+    ``ENOTDIR``, ``EACCES``, ``ELOOP``; ``ELOOP`` is a plain ``OSError``, not ``FileNotFoundError``)."""
+    from hermes_dir_acl import repair_user_dir
+    if not stat.S_ISDIR(home.stat().st_mode):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(home))
+    repair_user_dir(home)
 
 
 def _mkdir_below_home(home: Path, path: Path) -> None:
@@ -637,6 +659,32 @@ def _mkdir_below_home(home: Path, path: Path) -> None:
             raise
         _mkdir_below_home(home, path.parent)
         if path.name != "..":  # ``missing/..`` is the dir this walk just reached, already handled
+            make_user_dir(path, exist_ok=True)
+
+
+def _mkdir_through_pardir(home: Path | None, path: Path) -> None:
+    """:func:`_mkdir_below_home` for a *path* spelled through ``..``.
+
+    A directory not plainly below *home* (spelled through ``..``, or reached by climbing one) is judged
+    where mkdir puts it: never inside a missing or retired named profile, and a named home itself is
+    only found, never made, so ``profiles/w/../gone/sub`` and ``profiles/gone/../w/sub`` never create
+    ``gone``. Once the climb is plainly below *home*, the rest is :func:`_mkdir_below_home`'s."""
+    from hermes_dir_acl import make_user_dir
+    if home is not None and os.pardir not in path.parts and home in path.parents:
+        _mkdir_below_home(home, path)
+        return
+    if path.name != os.pardir:
+        landed = Path(_apply_pardir(str(path))) if os.pardir in path.parts else path
+        if assert_named_profile_home_live(path) == landed:
+            _repair_found_home(path)  # found, not made, as the direct spelling finds it
+            return
+    try:
+        make_user_dir(path, exist_ok=True)
+    except FileNotFoundError:
+        if path.parent in (home, path):  # path: a root that is missing (an unmounted drive) has no parent
+            raise
+        _mkdir_through_pardir(home, path.parent)
+        if path.name != os.pardir:  # ``missing/..`` is the dir this walk just reached, already handled
             make_user_dir(path, exist_ok=True)
 
 

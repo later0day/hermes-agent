@@ -14,6 +14,44 @@ from agent.tool_guardrails import (
 )
 
 
+@pytest.mark.parametrize("capability", ["raw_name", "read_only"])
+@pytest.mark.parametrize("available", [False, True])
+def test_optional_mcp_guardrail_capability(monkeypatch, capability, available):
+    import sys
+    from types import ModuleType
+    from agent.tool_guardrails import is_stall_guard_repeatable
+
+    manager = ModuleType("tools.mcp.manager") if available else None
+    if available:
+        manager.mcp_tool_raw_name = lambda name: "job_poll" if name.endswith("opaque") else "write"
+        manager.is_mcp_tool_read_only = lambda name: name.endswith("opaque")
+    monkeypatch.setitem(sys.modules, "tools.mcp.manager", manager)
+    check = is_stall_guard_repeatable if capability == "raw_name" else ToolCallGuardrailController()._is_read_only
+
+    assert check("mcp__demo__opaque") is available
+    assert check("mcp__demo__write") is False
+
+
+@pytest.mark.parametrize("capability", ["raw_name", "read_only"])
+@pytest.mark.parametrize("error_type", [ImportError, RuntimeError])
+def test_optional_mcp_guardrail_helper_errors_propagate(monkeypatch, capability, error_type):
+    import sys
+    from types import ModuleType
+    from agent.tool_guardrails import is_stall_guard_repeatable
+
+    manager = ModuleType("tools.mcp.manager")
+
+    def fail(name):
+        raise error_type("MCP helper failed")
+
+    manager.mcp_tool_raw_name = fail
+    manager.is_mcp_tool_read_only = fail
+    monkeypatch.setitem(sys.modules, "tools.mcp.manager", manager)
+    check = is_stall_guard_repeatable if capability == "raw_name" else ToolCallGuardrailController()._is_read_only
+    with pytest.raises(error_type, match="MCP helper failed"):
+        check("mcp__demo__opaque")
+
+
 def test_tool_call_signature_hashes_canonical_nested_unicode_args_without_exposing_raw_args():
     args_a = {
         "z": [{"β": "☤", "a": 1}],
@@ -452,7 +490,7 @@ def test_harness_refusals_are_not_tool_failures_on_either_classifier(tmp_path, r
     `_detect_tool_failure` may count them, or the cheap refusal feeds the streak that
     fires `repeated_exact_failure_block` over calls that never failed."""
     from agent.display import _detect_tool_failure
-    from tools.file_tools import _dedup_stub_or_block, read_file_tool, search_tool
+    from tools.builtin.files.tool import _dedup_stub_or_block, read_file_tool, search_tool
     from terminal_backends.lifecycle import cleanup_all_environments
 
     request.addfinalizer(cleanup_all_environments)
