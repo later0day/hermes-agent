@@ -556,6 +556,8 @@ export const deOverrides = {
       liveEnded: 'Live-Sprach-Session beendet',
       liveEndedConnectionLost: 'Die Live-Sprach-Session hat die Verbindung verloren.',
       liveEndedClosed: 'Die Live-Sprach-Session wurde vom Dienst geschlossen.',
+      liveEndedSessionLimit: 'Der Live-Sprachanruf hat das 10-Minuten-Limit des Dienstes erreicht.',
+      liveCallAgain: 'Erneut anrufen',
       liveError: 'Live-Sprache',
       liveDelegationFailed: 'Anfrage konnte nicht an Hermes übergeben werden',
       liveUnavailable: reason =>
@@ -1329,6 +1331,11 @@ export const deOverrides = {
           voice: 'Grok Voice-Stimme',
           instructions: 'Grok Voice-Persona'
         },
+        elevenlabsLive: {
+          model: 'ElevenLabs Realtime-Modell',
+          voice: 'ElevenLabs Realtime-Stimme',
+          instructions: 'ElevenLabs Realtime-Persona'
+        },
         geminiLive: {
           model: 'Gemini-Live-Modell',
           voice: 'Gemini-Live-Stimme',
@@ -1524,6 +1531,11 @@ export const deOverrides = {
           model: 'xAI-Echtzeit-Sprachmodell für Vollduplex-Sprachchat.',
           voice: 'Stimme für den Grok Voice-Modus.',
           instructions: 'Zusätzliche Sätze für die Grok Voice-Persona (Ton, Tempo, Sprache). Hermes behält seinen eigenen Systemprompt.'
+        },
+        elevenlabsLive: {
+          model: 'ElevenLabs-Realtime-Modell: Mini ist am schnellsten und günstigsten, Max denkt vor der Antwort nach.',
+          voice: 'Stimme für den ElevenLabs-Realtime-Modus (ein ElevenLabs-Realtime-Stimmenname).',
+          instructions: 'Zusätzliche Sätze für die ElevenLabs-Persona (Ton, Tempo, Sprache). Hermes behält seinen eigenen Systemprompt.'
         },
         geminiLive: {
           model: 'Natives Gemini-Live-Audiomodell für den Vollduplex-Sprachchat.',
@@ -4097,6 +4109,9 @@ export const deOverrides = {
     voiceEngineAutoPicked: name => `Automatisch — ${name}`,
     voiceEngineGrokLive: 'Grok Voice (Vollduplex, delegiert an Hermes)',
     voiceEngineGrokLiveNeedsKey: 'Grok Voice: anmelden oder einen xAI-API-Schlüssel hinzufügen',
+    voiceEngineElevenLabsLive: 'ElevenLabs Realtime (Vollduplex, delegiert an Hermes)',
+    voiceEngineElevenLabsLiveNeedsKey: 'ElevenLabs Realtime: einen ElevenLabs-API-Schlüssel hinzufügen',
+    voiceEngineElevenLabsLiveShort: 'ElevenLabs',
     voiceEngineGrokLiveShort: 'Grok Voice',
     voiceEngineSignIn: account => `Mit ${account} anmelden`,
     voiceDictation: 'Sprachdiktat',
@@ -4412,6 +4427,8 @@ export const deOverrides = {
       scopeUncommitted: 'Nicht committet',
       scopeBranch: 'Branch',
       scopeLastTurn: 'Letzte Runde',
+      pinnedTo: title => `Angeheftet an ${title}`,
+      pinnedToOtherChat: 'An einen anderen Chat angeheftet',
       commit: 'Commit',
       commitAndPush: 'Commit & Push',
       commitPlaceholder: shortcut => `Nachricht (${shortcut} zum Committen)`,

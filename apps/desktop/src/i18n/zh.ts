@@ -345,6 +345,8 @@ export const zhOverrides = {
       liveEnded: '实时语音会话已结束',
       liveEndedConnectionLost: '实时语音会话连接已断开。',
       liveEndedClosed: '实时语音会话已被服务端关闭。',
+      liveEndedSessionLimit: '实时语音通话已达到服务的 10 分钟上限。',
+      liveCallAgain: '重新通话',
       liveError: '实时语音',
       liveDelegationFailed: '无法将请求交给 Hermes',
       liveUnavailable: reason => `实时语音聊天不可用：${reason}。已改用语音转文字。`
@@ -1057,6 +1059,11 @@ export const zhOverrides = {
           voice: 'Grok Voice 音色',
           instructions: 'Grok Voice 人设'
         },
+        elevenlabsLive: {
+          model: 'ElevenLabs Realtime 模型',
+          voice: 'ElevenLabs Realtime 语音',
+          instructions: 'ElevenLabs Realtime 人设'
+        },
         geminiLive: {
           model: 'Gemini Live 模型',
           voice: 'Gemini Live 音色',
@@ -1250,6 +1257,11 @@ export const zhOverrides = {
           model: '用于全双工语音聊天的 xAI 实时语音模型。',
           voice: 'Grok Voice 模式使用的音色。',
           instructions: 'Grok Voice 人设的附加说明（语气、语速、语言）。Hermes 保留自己的系统提示词。'
+        },
+        elevenlabsLive: {
+          model: 'ElevenLabs Realtime 模型：Mini 最快最便宜，Max 会先推理再回答。',
+          voice: 'ElevenLabs Realtime 模式的语音（ElevenLabs Realtime 语音名称）。',
+          instructions: '为 ElevenLabs 语音人设追加的句子（语气、语速、语言）。Hermes 保留自己的系统提示词。'
         },
         geminiLive: {
           model: '用于全双工语音聊天的 Gemini Live 原生音频模型。',
@@ -3554,6 +3566,9 @@ export const zhOverrides = {
     voiceEngineAutoPicked: name => `自动 — ${name}`,
     voiceEngineGrokLive: 'Grok Voice（全双工，委托给 Hermes）',
     voiceEngineGrokLiveNeedsKey: 'Grok Voice：登录或添加 xAI API 密钥',
+    voiceEngineElevenLabsLive: 'ElevenLabs Realtime（全双工，委托给 Hermes）',
+    voiceEngineElevenLabsLiveNeedsKey: 'ElevenLabs Realtime：添加 ElevenLabs API 密钥',
+    voiceEngineElevenLabsLiveShort: 'ElevenLabs',
     voiceEngineGrokLiveShort: 'Grok Voice',
     voiceEngineSignIn: account => `使用 ${account} 登录`,
     voiceDictation: '语音听写',
@@ -3862,6 +3877,8 @@ export const zhOverrides = {
       scopeUncommitted: '未提交',
       scopeBranch: '分支',
       scopeLastTurn: '上一轮',
+      pinnedTo: title => `已固定到 ${title}`,
+      pinnedToOtherChat: '已固定到另一个对话',
       readOnlyScope: '只读视图 — 暂存、还原和提交操作仅适用于“未提交”',
       commit: '提交',
       commitAndPush: '提交并推送',
