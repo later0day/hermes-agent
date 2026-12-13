@@ -131,9 +131,10 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
     "tts.provider": _select(
         "Text-to-speech provider",
         "edge", "elevenlabs", "openai", "xai", "minimax", "mistral", "gemini", "neutts", "kittentts", "piper",
+        "deepinfra",
     ),
     "stt.provider": _select(
-        "Speech-to-text provider", "local", "groq", "openai", "mistral", "xai", "elevenlabs", "deepinfra"),
+        "Speech-to-text provider", "local", "groq", "openai", "mistral", "xai", "elevenlabs", "deepinfra", "gemini"),
     "stt.local.model": _select("Local faster-whisper model size", *STT_MODEL_CATALOG["local"]),
     "stt.groq.model": _select("Groq Whisper model", *STT_MODEL_CATALOG["groq"]),
     "stt.openai.model": _select("OpenAI transcription model", *STT_MODEL_CATALOG["openai"]),
@@ -206,6 +207,9 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
         "Gemini Live end-of-speech turn detection sensitivity",
         "patient", "balanced", "snappy",
     ),
+    "stt.gemini.model": _select("Gemini transcription model", *STT_MODEL_CATALOG["gemini"]),
+    "stt.gemini.mode": _select("Gemini transcription mode (smart drops fillers and applies spoken corrections)",
+                               "verbatim", "smart"),
     "display.skin": _select("CLI visual theme", "default", "ares", "mono", "slate"),
     "dashboard.theme": _select(
         "Web dashboard visual theme", *(theme["name"] for theme in _BUILTIN_DASHBOARD_THEMES)

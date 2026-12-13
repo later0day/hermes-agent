@@ -50,11 +50,19 @@ function playOnSpeaker(text: string): Promise<boolean> {
   })
 }
 
+/** Like the real monitor: once stopped, it hears nothing more, so its capture is gone. */
 vi.mock('@/lib/voice-barge-in', () => ({
   monitorSpeechDuringPlayback: (handlers: BargeHandlers) => {
-    mocks.barge.push(handlers)
+    let stopped = false
 
-    return vi.fn()
+    mocks.barge.push({
+      onSpeech: duringPlayback => !stopped && handlers.onSpeech(duringPlayback),
+      onUtterance: audio => !stopped && handlers.onUtterance(audio)
+    })
+
+    return () => {
+      stopped = true
+    }
   }
 }))
 vi.mock('@/lib/voice-playback', () => ({
