@@ -208,6 +208,20 @@ class TestDeduplicateToolCalls:
         out = AIAgent._deduplicate_tool_calls(tcs)
         assert len(out) == 1
 
+    def test_only_deferred_tool_call_duplicate_log_is_reduced(self, caplog):
+        import logging
+        deferred = make_tc("tool_call", "{}")
+        terminal = make_tc("terminal", "{}")
+
+        with caplog.at_level(logging.INFO):
+            out = AIAgent._deduplicate_tool_calls([deferred, deferred, terminal, terminal])
+
+        assert out == [deferred, terminal]
+        deferred_log = next(record for record in caplog.records if record.message == "Removed duplicate tool call: tool_call")
+        terminal_log = next(record for record in caplog.records if record.message == "Removed duplicate tool call: terminal")
+        assert deferred_log.levelno == logging.INFO
+        assert terminal_log.levelno == logging.WARNING
+
     def test_duplicate_json_objects_with_reordered_keys_deduplicated(self):
         first = make_tc(
             "terminal",

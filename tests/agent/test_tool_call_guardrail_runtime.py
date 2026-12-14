@@ -1,6 +1,7 @@
 """Runtime tests for tool-call loop guardrails."""
 
 import json
+import logging
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -738,7 +739,7 @@ def test_clamped_mcp_polling_tool_does_not_replay_successful_result():
     assert all("identical_read_replay" not in message["content"] for message in messages)
 
 
-def test_third_identical_invalid_tool_call_sets_turn_halt_without_handler_execution():
+def test_third_identical_invalid_tool_call_sets_turn_halt_without_handler_execution(caplog):
     agent = _make_agent("tool_call", config=_hard_stop_config(), platform="dingtalk")
     args = {"calls": [{"name": "process_manage", "arguments": {}}]}
     invalid = json.dumps({
@@ -749,13 +750,15 @@ def test_third_identical_invalid_tool_call_sets_turn_halt_without_handler_execut
     })
     messages = []
 
-    with patch("tools.deferral.validate_deferred_call_args", return_value=invalid) as validation:
+    with caplog.at_level(logging.INFO), patch("tools.deferral.validate_deferred_call_args", return_value=invalid) as validation:
         for index in range(3):
             tc = _mock_tool_call("tool_call", json.dumps(args), f"c-invalid-{index}")
             agent._execute_tool_calls_sequential(
                 SimpleNamespace(content="", tool_calls=[tc]), messages, "task-1"
             )
 
+    levels = [record.levelno for record in caplog.records if "Tool tool_call returned error" in record.message]
+    assert levels == [logging.INFO, logging.INFO, logging.WARNING]
     assert validation.call_count == 6
     halt = agent._tool_guardrail_halt_decision
     assert halt is not None
@@ -763,6 +766,18 @@ def test_third_identical_invalid_tool_call_sets_turn_halt_without_handler_execut
     assert halt.count == 3
     assert len(messages) == 3
     assert all("action" in message["content"] for message in messages)
+
+
+def test_non_validation_tool_error_remains_warning(caplog):
+    agent = _make_agent("web_search")
+    messages = []
+    tc = _mock_tool_call("web_search", json.dumps({"query": "same"}), "c-normal-error")
+
+    with caplog.at_level(logging.INFO), patch("tools.calls.handle_function_call", return_value=json.dumps({"error": "boom"})):
+        agent._execute_tool_calls_sequential(SimpleNamespace(content="", tool_calls=[tc]), messages, "task-1")
+
+    levels = [record.levelno for record in caplog.records if "Tool web_search returned error" in record.message]
+    assert levels == [logging.WARNING]
 
 
 def test_identical_successful_mcp_read_replays_without_transport_and_preserves_fifth_call_halt():

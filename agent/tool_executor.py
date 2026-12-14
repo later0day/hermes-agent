@@ -1103,10 +1103,11 @@ def _commit_tool_result(
     from hermes_cli.observability.shared_metrics_harness import observe_tool_outcome
 
     observe_tool_outcome(agent, function_name, is_error)
+    uncalled_validation = is_error and _is_uncalled_argument_validation_failure(function_result)
     if not (blocked or is_error):
         function_result = observe_onboarding_result(agent, function_name, function_args, function_result)
     if observed:
-        if not blocked or _is_uncalled_argument_validation_failure(function_result):
+        if not blocked or uncalled_validation:
             function_result = agent._append_guardrail_observation(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
                 read_replay=bool(post_observation_notice),
@@ -1114,7 +1115,9 @@ def _commit_tool_result(
             if post_observation_notice and isinstance(function_result, str):
                 function_result = (function_result or "") + "\n\n" + post_observation_notice
         if is_error:
-            logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, error_preview(function_result))
+            halt = getattr(agent, "_tool_guardrail_halt_decision", None)
+            level = logging.INFO if uncalled_validation and getattr(halt, "code", None) != "identical_invalid_call" else logging.WARNING
+            logger.log(level, "Tool %s returned error (%.2fs): %s", function_name, tool_duration, error_preview(function_result))
         elif success_log_chars is not None:
             logger.info("tool %s completed (%.2fs, %d chars)", function_name, tool_duration, success_log_chars)
         if not blocked:

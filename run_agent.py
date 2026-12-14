@@ -1278,7 +1278,8 @@ class AIAgent(
                 pass
             key = (tc.function.name, arguments)
             if key in seen:
-                logger.warning("Removed duplicate tool call: %s", tc.function.name)
+                log = logger.info if tc.function.name == "tool_call" else logger.warning
+                log("Removed duplicate tool call: %s", tc.function.name)
                 continue
             seen.add(key)
             unique.append(tc)
