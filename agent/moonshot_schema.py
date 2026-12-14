@@ -117,7 +117,8 @@ def _ensure_required_array(node: dict[str, Any]) -> dict[str, Any]:
     if isinstance(req, list):
         if isinstance(props, dict):
             node["required"] = [r for r in req if r in props]
-    else:
+    elif props is not None:
+        # Free-form objects stay untouched: Kimi collapses arguments to {} after an injected empty required list.
         node["required"] = []
     return node
 

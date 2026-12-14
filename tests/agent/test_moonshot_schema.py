@@ -270,6 +270,31 @@ class TestRequiredArray:
         assert out["properties"]["filter"]["required"] == []
         assert out["required"] == []
 
+    def test_free_form_object_without_properties_does_not_gain_required(self):
+        params = {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "arguments": {"type": "object", "description": "Free-form arguments"},
+                        },
+                        "required": ["name", "arguments"],
+                    },
+                },
+            },
+        }
+
+        out = sanitize_moonshot_tool_parameters(params)
+
+        item = out["properties"]["calls"]["items"]
+        assert "required" not in item["properties"]["arguments"]
+        assert item["required"] == ["name", "arguments"]
+        assert out["required"] == []
+
     def test_coerced_top_level_gets_required(self):
         # A non-object top level is forced to object and must gain required.
         out = sanitize_moonshot_tool_parameters({"type": "string"})
