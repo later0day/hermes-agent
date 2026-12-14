@@ -4,10 +4,9 @@ The controller is side-effect free: it tracks per-turn tool-call observations
 and returns decisions. Runtime code decides whether a decision becomes warning
 guidance, a synthetic tool result, or a controlled turn halt.
 
-A repeated IDENTICAL call never ends the turn on any surface: past the threshold the
-decision is a ``steer`` that tells the model, inside the tool result, how many times it
-made the call and that it must change approach or answer. The iteration budget is the
-backstop for a model that ignores it (#96247).
+A repeated IDENTICAL call normally steers instead of ending the turn (#96247). The narrow
+exception is a third identical deterministic argument-validation failure with hard stops enabled:
+the tool never ran, so another unchanged attempt cannot make progress.
 """
 
 from __future__ import annotations
@@ -39,6 +38,7 @@ STALL_GUARD_REPEATABLE_TOOLS = frozenset({"process_manage"})
 _STALL_GUARD_REPEATABLE_SUFFIXES = ("_get_result", "_poll")  # generated / MCP poller conventions
 # Nth consecutive identical (tool, args, result) call that fires the notice; 3 tolerates one double-check.
 STALL_GUARD_IDENTICAL_CALL_THRESHOLD = 3
+_IDENTICAL_INVALID_CALL_HALT_AFTER = 3
 # Repeating multi-call cycles (A,B,A,B,... with identical args AND results) defeat the
 # consecutive streak above — every alternation resets it, so a model replaying the same
 # 2–4 call batch each iteration ran to the budget unflagged (port of can1357/oh-my-pi#10521,
@@ -136,8 +136,8 @@ class LoopCapConfig:
 class ToolCallGuardrailConfig:
     """Thresholds for per-turn tool-call loop detection. Warnings never prevent execution; the
     identical-call steer (``*_block_after`` / ``no_progress_block_after``) fires on every platform;
-    ``hard_stop_enabled`` governs only the ``same_tool_failure`` turn halt (opt-in on interactive
-    platforms, default on for unattended gateway/cron platforms)."""
+    ``hard_stop_enabled`` governs ``same_tool_failure`` and identical-invalid-call turn halts
+    (opt-in on interactive platforms, default on for unattended gateway/cron platforms)."""
 
     warnings_enabled: bool = True
     hard_stop_enabled: bool = False
@@ -267,6 +267,22 @@ def classify_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str
     return (True, " [error]") if has_failure_marker(result) else (False, "")
 
 
+def _is_uncalled_argument_validation_failure(result: str | None) -> bool:
+    data = safe_json_loads(result)
+    if not isinstance(data, dict):
+        return False
+    error = str(data.get("error", ""))
+    if "The tool was NOT invoked." not in error:
+        return False
+    structured = (
+        data.get("path") == "arguments"
+        and isinstance(data.get("constraint"), str)
+        and isinstance(data.get("parameters"), dict)
+    )
+    projected = error.startswith("tool_call to ") and "Parameters schema:" in error
+    return structured or projected
+
+
 # Guardrail verdict text injected into the conversation, keyed by decision code.
 # ``same_tool_failure_warning`` is built by _tool_failure_recovery_hint (tool-specific).
 _STEER_CHANGE_COURSE = (
@@ -286,6 +302,10 @@ _DECISION_MESSAGES: dict[str, str] = {
         "Not run again: this is attempt {count} of the exact same {tool_name} call with identical "
         "arguments; it already succeeded, so the action is done and running it again would only "
         "duplicate its effect. Take the next step or answer the user."
+    ),
+    "identical_invalid_call": (
+        "Stopped {tool_name}: identical invalid arguments failed validation {count} times; "
+        "the tool was not invoked. Correct the arguments or choose a different approach."
     ),
     "same_tool_failure_halt": (
         "Stopped {tool_name}: it failed {count} times this turn. "
@@ -490,6 +510,12 @@ class ToolCallGuardrailController:
             failing_sigs.add(signature)
             same_count = len(failing_sigs)
             self._no_progress.pop(signature, None)
+            if (
+                self.config.hard_stop_enabled
+                and exact_count >= _IDENTICAL_INVALID_CALL_HALT_AFTER
+                and _is_uncalled_argument_validation_failure(result)
+            ):
+                return self._decide("halt", "identical_invalid_call", tool_name, exact_count, signature)
             # same_tool_failure counts DISTINCT args on one tool, so identical repeats (and a model
             # following the steer's "different arguments" advice) never end the turn; for
             # failure-tolerant tools a run of distinct red commands is diagnosis — warn, never halt.

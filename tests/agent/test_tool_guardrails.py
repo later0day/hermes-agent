@@ -233,6 +233,48 @@ def test_mutating_or_unknown_tools_are_not_blocked_for_repeated_identical_succes
         assert controller.after_call("custom_tool", {"x": 1}, "ok", failed=False).action == "allow"
 
 
+def _deferred_missing_action_result():
+    return json.dumps({
+        "error": "tool_call to process_manage is missing required argument(s): action. The tool was NOT invoked.",
+        "path": "arguments",
+        "constraint": "required",
+        "parameters": {"type": "object", "required": ["action"]},
+    })
+
+
+def test_third_identical_deferred_validation_failure_halts_only_with_hard_stop():
+    args = {"calls": [{"name": "process_manage", "arguments": {}}]}
+    hard = ToolCallGuardrailController(ToolCallGuardrailConfig(hard_stop_enabled=True))
+    soft = ToolCallGuardrailController(ToolCallGuardrailConfig(hard_stop_enabled=False))
+
+    for controller in (hard, soft):
+        assert controller.after_call("tool_call", args, _deferred_missing_action_result(), failed=True).action == "allow"
+        assert controller.after_call("tool_call", args, _deferred_missing_action_result(), failed=True).action == "warn"
+
+    halted = hard.after_call("tool_call", args, _deferred_missing_action_result(), failed=True)
+    assert halted.action == "halt"
+    assert halted.code == "identical_invalid_call"
+    assert hard.halt_decision == halted
+    assert "invalid arguments" in halted.message
+    assert "not invoked" in halted.message
+
+    assert soft.after_call("tool_call", args, _deferred_missing_action_result(), failed=True).action == "warn"
+    assert soft.halt_decision is None
+
+
+def test_invalid_argument_streak_resets_for_changed_or_valid_process_manage_calls():
+    controller = ToolCallGuardrailController(ToolCallGuardrailConfig(hard_stop_enabled=True))
+    missing = {"calls": [{"name": "process_manage", "arguments": {}}]}
+    changed = {"calls": [{"name": "process_manage", "arguments": {"session_id": "p1"}}]}
+    valid = {"calls": [{"name": "process_manage", "arguments": {"action": "list"}}]}
+
+    for _ in range(2):
+        controller.after_call("tool_call", missing, _deferred_missing_action_result(), failed=True)
+    assert controller.after_call("tool_call", changed, _deferred_missing_action_result(), failed=True).action == "allow"
+    assert controller.after_call("tool_call", valid, json.dumps({"processes": []}), failed=False).action == "allow"
+    assert controller.halt_decision is None
+
+
 def test_identical_call_streak_steers_any_tool_without_halting():
     # #89069 / #100849 bundle: a model replaying the same SUCCESSFUL
     # terminal/skill_view call with a byte-identical result is not covered by

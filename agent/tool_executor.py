@@ -46,6 +46,7 @@ from agent.inline_tool_executors import (
 )
 from agent.message_metadata import stamp_data_use
 from agent.session_persistence import sync_rewritten_tool_rows
+from agent.tool_guardrails import _is_uncalled_argument_validation_failure
 from agent.tool_executor_deadline import (
     _ConcurrentToolAuthorizationGate,
     _authorization_gate_lock_timeout,
@@ -1092,8 +1093,9 @@ def _commit_tool_result(
     """Observe (``observed`` results only) and log the outcome; mark the tool done; persist/
     spill, hint, wrap and append the result; flush the session DB; project ``tool.completed``.
 
-    Blocked calls never ran, so they are neither guardrail-observed nor fed to the file-
-    mutation verifier; ``success_log_chars`` (sequential path) also logs the completion line.
+    Blocked calls never ran, so they are not fed to the file-mutation verifier; only deterministic
+    argument-validation failures feed guardrails, to break a blind-tool retry loop. Other blocked calls
+    stay unobserved. ``success_log_chars`` (sequential path) also logs the completion line.
     Returns ``(persisted_result, display_result, risk_metadata)`` (``display_result`` =
     pre-persist content for UI previews) or ``None`` when the flush failed (stop the batch).
     """
@@ -1104,7 +1106,7 @@ def _commit_tool_result(
     if not (blocked or is_error):
         function_result = observe_onboarding_result(agent, function_name, function_args, function_result)
     if observed:
-        if not blocked:
+        if not blocked or _is_uncalled_argument_validation_failure(function_result):
             function_result = agent._append_guardrail_observation(
                 function_name, function_args, function_result, failed=is_error, tool_call_id=tool_call_id,
                 read_replay=bool(post_observation_notice),

@@ -738,6 +738,33 @@ def test_clamped_mcp_polling_tool_does_not_replay_successful_result():
     assert all("identical_read_replay" not in message["content"] for message in messages)
 
 
+def test_third_identical_invalid_tool_call_sets_turn_halt_without_handler_execution():
+    agent = _make_agent("tool_call", config=_hard_stop_config(), platform="dingtalk")
+    args = {"calls": [{"name": "process_manage", "arguments": {}}]}
+    invalid = json.dumps({
+        "error": "tool_call to process_manage is missing required argument(s): action. The tool was NOT invoked.",
+        "path": "arguments",
+        "constraint": "required",
+        "parameters": {"type": "object", "required": ["action"]},
+    })
+    messages = []
+
+    with patch("tools.deferral.validate_deferred_call_args", return_value=invalid) as validation:
+        for index in range(3):
+            tc = _mock_tool_call("tool_call", json.dumps(args), f"c-invalid-{index}")
+            agent._execute_tool_calls_sequential(
+                SimpleNamespace(content="", tool_calls=[tc]), messages, "task-1"
+            )
+
+    assert validation.call_count == 6
+    halt = agent._tool_guardrail_halt_decision
+    assert halt is not None
+    assert halt.code == "identical_invalid_call"
+    assert halt.count == 3
+    assert len(messages) == 3
+    assert all("action" in message["content"] for message in messages)
+
+
 def test_identical_successful_mcp_read_replays_without_transport_and_preserves_fifth_call_halt():
     tool_name = "mcp__ops__pool_maintenance_list"
     agent = _make_agent(tool_name, platform="dingtalk")
