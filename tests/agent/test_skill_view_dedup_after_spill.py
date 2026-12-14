@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import json
+import logging
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -39,8 +40,8 @@ def _views(prefix: str, *names: str) -> list:
             for name in names]
 
 
-def _response(tool_calls=None):
-    message = SimpleNamespace(content=None if tool_calls else "done", reasoning_content=None, reasoning=None,
+def _response(tool_calls=None, reasoning_content=None):
+    message = SimpleNamespace(content=None if tool_calls else "done", reasoning_content=reasoning_content, reasoning=None,
                               tool_calls=tool_calls)
     return SimpleNamespace(choices=[SimpleNamespace(message=message,
                                                     finish_reason="tool_calls" if tool_calls else "stop")],
@@ -57,7 +58,7 @@ def home(tmp_path, monkeypatch):
     reset_skill_view_dedup()
 
 
-def _run(home, monkeypatch, *batches, dedup_reset_before: tuple[int, ...] = ()) -> dict:
+def _run(home, monkeypatch, *batches, dedup_reset_before: tuple[int, ...] = (), reasoning_batches: tuple[int, ...] = ()) -> dict:
     """Run one turn whose model calls each batch of skill_view calls in turn; tool rows by call id.
     ``dedup_reset_before`` lists model calls (0-based) before which the dedup bucket is reset, as a
     mid-turn compaction does (the guardrail's per-turn counts survive it)."""
@@ -71,7 +72,8 @@ def _run(home, monkeypatch, *batches, dedup_reset_before: tuple[int, ...] = ()) 
         agent = AIAgent(api_key="test-key-1234567890", base_url="https://openrouter.ai/api/v1", quiet_mode=True,
                         skip_context_files=True, skip_memory=True, max_iterations=len(batches) + 2)
     agent.client = MagicMock()
-    responses = iter([*(_response(b) for b in batches), _response()])
+    responses = iter([*(_response(b, reasoning_content="process the existing result" if i in reasoning_batches else None)
+                        for i, b in enumerate(batches)), _response()])
     model_calls = iter(range(len(batches) + 1))
 
     def respond(*_args, **_kwargs):
@@ -164,6 +166,34 @@ def test_adjacent_repeat_references_the_retained_skill_and_finalizes(home, monke
     assert "identical_read_replay" in rows["again_small-skill"]
     assert "Step for small-skill" not in rows["again_small-skill"]
     assert "third_separator" not in rows
+
+
+def test_reasoning_only_identical_read_after_replay_is_processed_without_empty_retry(home, monkeypatch, caplog):
+    _write_skill(home, "small-skill", 900)
+
+    with caplog.at_level(logging.WARNING):
+        rows = _run(home, monkeypatch, _views("first", "small-skill"),
+                    _views("again", "small-skill"), _views("third", "small-skill"),
+                    reasoning_batches=(2,))
+
+    assert "first_small-skill" in rows
+    assert "identical_read_replay" in rows["again_small-skill"]
+    assert "third_small-skill" in rows
+    assert "identical_read_replay" in rows["third_small-skill"]
+    assert "Empty response (reasoning but no visible content)" not in caplog.text
+
+
+def test_reasoning_only_new_tool_after_replay_is_not_discarded(home, monkeypatch):
+    _write_skill(home, "small-skill", 900)
+    _write_skill(home, "separator", 300)
+
+    rows = _run(home, monkeypatch, _views("first", "small-skill"),
+                _views("again", "small-skill"), _views("third", "separator"),
+                reasoning_batches=(2,))
+
+    assert "identical_read_replay" in rows["again_small-skill"]
+    assert "third_separator" in rows
+    assert "Step for separator" in rows["third_separator"]
 
 
 @contextlib.contextmanager
