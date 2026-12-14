@@ -152,11 +152,9 @@ def _resolve_compression_threshold(
     actually RAISES the threshold — it never lowers a higher user value (the user deliberately
     keeps more raw context). Other overrides (Arcee Trinity) stay unconditional.
     """
-    if model_cthresh is None:
+    if model_cthresh is None or (is_codex_autoraise and model_cthresh <= global_threshold + 1e-9):
         return global_threshold, None
     if is_codex_autoraise:
-        if model_cthresh <= global_threshold + 1e-9:
-            return global_threshold, None
         return model_cthresh, {"model": model, "from": global_threshold, "to": model_cthresh}
     return model_cthresh, None
 

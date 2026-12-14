@@ -455,7 +455,7 @@ interface RoomInspectorProps {
   room: RoomSummary;
 }
 
-function RoomInspector({ p, s, room }: RoomInspectorProps) {
+function RoomDetails({ p, s, room }: RoomInspectorProps) {
   return <div className="mt-4 space-y-3 text-sm"><div className="rounded-lg border border-border bg-background p-3"><span className="flex items-center gap-2 font-semibold"><ShieldCheck className="h-4 w-4 text-primary" /> {s.teamHealth}</span><p className="mt-2 text-text-secondary">{p.replicationHealth?.healthy === false ? s.healthAttention : s.healthNormal}</p></div><dl className="grid gap-2"><div><dt className="text-xs text-text-tertiary">{s.connectedPeers}</dt><dd>{fill(s.peersReady, { ready: p.replicationHealth?.ready ?? 0, total: p.replicationHealth?.total_peers ?? p.peerGrants?.length ?? 0 })}</dd></div><div><dt className="text-xs text-text-tertiary">{s.policyEvents}</dt><dd>{p.policyTrace?.event_count ?? 0}</dd></div><div><dt className="text-xs text-text-tertiary">{s.teamMembers}</dt><dd>{p.topology?.members.length ?? room.members.length}</dd></div></dl><Diagnostics s={s}><div>{s.diagRoomContext}</div><div>{fill(s.diagRevision, { value: room.revision })}</div><div>{fill(s.diagLatestSequence, { seq: room.latest_seq })}</div></Diagnostics></div>;
 }
 
@@ -478,7 +478,7 @@ function Inspector({ p, s, room }: InspectorProps) {
     <h2 className={`mt-1 text-xl font-bold ${wrapContentClass}`}>{event?.title ?? task?.subject ?? room.name}</h2>
     {event ? <EventInspector p={p} s={s} event={event} /> : null}
     {task ? <TaskInspector p={p} s={s} task={task} attempt={attempt} member={member} /> : null}
-    {!event && !task ? <RoomInspector p={p} s={s} room={room} /> : null}
+    {!event && !task ? <RoomDetails p={p} s={s} room={room} /> : null}
   </aside>;
 }
 

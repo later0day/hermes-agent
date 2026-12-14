@@ -116,6 +116,48 @@ def _copy_tree(source: Path, target: Path) -> None:
                     shutil.copy2(src, dst)
 
 
+def _seed_locked_tools(home: Path, repo: Path) -> None:
+    from pm.lock import Facts, Lockfile
+    from pm.install import _identity
+    from pm.registry import get_package
+    from pm.store import Store, current_target, digest_matches, tree_digest
+
+    lock = Lockfile(repo / "pm/lock.json")
+    target = current_target()
+    store = Store(home / "tools")
+    store.root.mkdir(parents=True, exist_ok=True)
+    facts = Facts(store.root / "facts.json")
+    prepared = Path(sys.prefix) / "locked-tools"
+    sources = {
+        "python": prepared / "python" if (prepared / "python").is_dir() else Path(sys._base_executable).resolve().parents[1],
+        "uv": prepared / "uv" if (prepared / "uv").is_dir() else Path(shutil.which("uv")).resolve().parent,
+    }
+    for name, source in sources.items():
+        package = get_package(name)
+        version = lock.version(name)
+        entry_name = package.store_entry(version, target)
+        binary = package.binary(source, target)
+        assert binary is not None and binary.is_file()
+        expected_version = "Python " + version.split("+", 1)[0] if name == "python" else "uv " + version
+        actual_version = subprocess.run([str(binary), "--version"], capture_output=True, text=True,
+                                        check=False).stdout.strip()
+        assert actual_version == expected_version if name == "python" else actual_version.startswith(expected_version + " ")
+        assert not package.verify(source, target)
+        for link in source.rglob("*"):
+            if link.is_symlink():
+                assert link.resolve().is_relative_to(source.resolve())
+        destination = store.entry(entry_name)
+        assert not destination.exists()
+        shutil.copytree(source, destination, symlinks=True, copy_function=shutil.copy2)
+        digest = tree_digest(destination)
+        identity = _identity(lock, name, target)
+        assert digest_matches(destination, digest)
+        assert not package.verify(destination, target)
+        facts.record(name, version, destination.name, {"PATH": [str(binary.parent).replace(str(source), str(destination))]},
+                     store.root, target=target, artifacts=list(identity[1]) if identity else None, digest=digest)
+        assert facts.installed(name, version, store.root, identity)
+
+
 def seed_warm_pm(home: Path, repo: Path) -> None:
     """Keep real CLI tests independent of cold PM provisioning and network speed."""
     import pm.runtime as pm_runtime
@@ -169,6 +211,7 @@ def seed_warm_pm(home: Path, repo: Path) -> None:
     (state / "pm-runtime" / "selected.json").write_text(json.dumps({
         "inputs": inputs, "generation": "generations/seed",
     }), encoding="utf-8")
+    _seed_locked_tools(home, repo)
 
 
 def _ar_member(name: str, data: bytes) -> bytes:
@@ -222,6 +265,30 @@ def served(tmp_path):
         yield docroot, f"http://127.0.0.1:{server.server_port}"
 
 
+def _locked_pm_wheelhouse():
+    import tomllib
+
+    from packaging.tags import sys_tags
+    from packaging.utils import parse_wheel_filename
+
+    prepared = Path(sys.prefix) / "pm-wheelhouse"
+    if not prepared.is_dir():
+        return None
+    project = Path(__file__).resolve().parents[2] / "pm"
+    lock = tomllib.loads((project / "uv.lock").read_text(encoding="utf-8-sig"))
+    tags = set(sys_tags())
+    for package in lock["package"]:
+        if "registry" not in package.get("source", {}):
+            continue
+        wheels = [wheel for wheel in package["wheels"]
+                  if parse_wheel_filename(wheel["url"].rsplit("/", 1)[1])[3] & tags]
+        assert wheels, f"no host wheel for {package['name']}"
+        wheel = wheels[0]
+        data = (prepared / wheel["url"].rsplit("/", 1)[1]).read_bytes()
+        assert "sha256:" + hashlib.sha256(data).hexdigest() == wheel["hash"]
+    return prepared
+
+
 @pytest.fixture(scope="module")
 def isolated_python(tmp_path_factory):
     from pm.runtime_stage import stage_runtime
@@ -229,7 +296,7 @@ def isolated_python(tmp_path_factory):
     root = tmp_path_factory.mktemp("pm-python")
     uv = shutil.which("uv")
     assert uv, "the worker contract requires real uv"
-    python = stage_runtime(Path(uv), Path(sys.executable), root)
+    python = stage_runtime(Path(uv), Path(sys.executable), root, wheelhouse=_locked_pm_wheelhouse())
     _run([str(python), "-I", "-c", "import importlib.util; assert importlib.util.find_spec('yaml') is None"],
          cwd=root, env=dict(os.environ))
     return python

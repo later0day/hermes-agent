@@ -1392,9 +1392,7 @@ def _env_ref_var_name(ref: str) -> Optional[str]:
     ref = ref.strip()
     if ref.startswith("env:"):
         return ref[len("env:"):].strip() or None
-    if _is_non_env_secret_ref(ref):
-        return None
-    return ref
+    return None if _is_non_env_secret_ref(ref) else ref
 
 
 def _expand_env_vars(obj):

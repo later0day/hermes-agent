@@ -684,9 +684,11 @@ def test_a_marker_for_a_link_is_seen_when_the_folders_time_does_not_move(root, l
     folder = pre.run_elsewhere_dir(root)
     pre.mark_profile_run_elsewhere("ops", "sandbox-plugin")
     assert not pre.home_runs_elsewhere(linked)
+    pending = folder / "linked.seed"
+    pending.write_text("{}", encoding="utf-8")
     before = os.stat(folder)
     marker = folder / "linked.json"
-    for change, expected in ((lambda: marker.write_text("{}", encoding="utf-8"), True), (marker.unlink, False)):
+    for change, expected in ((lambda: pending.rename(marker), True), (lambda: marker.rename(pending), False)):
         change()
         os.utime(folder, ns=(before.st_atime_ns, before.st_mtime_ns))
         after = os.stat(folder)

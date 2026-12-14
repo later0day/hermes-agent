@@ -1185,6 +1185,8 @@ def test_a_secondary_unit_whose_user_cannot_be_read_is_refused_before_any_remova
     fleet.services.update({"coder": ("systemd", True), "ops": ("systemd", True)})
     monkeypatch.setattr(gm, "_preflight_apply", _real_preflight)
     monkeypatch.setattr(gw, "_require_root_for_system_service", lambda action: None)  # we are "root"
+    monkeypatch.setattr(gw, "_system_service_identity",
+                        lambda run_as_user=None: ("svc", "svc", str(tmp_path), 1000))
     monkeypatch.setenv("SUDO_USER", getpass.getuser())
 
     plan = gm.build_migration_plan()

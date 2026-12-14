@@ -48,6 +48,26 @@ def _make_gate(**kwargs) -> _ConcurrentToolAuthorizationGate:
     return _ConcurrentToolAuthorizationGate(session_key=SESSION, **kwargs)
 
 
+def test_gate_uses_injected_timeout_and_session_wait_reader():
+    observed_sessions = []
+    waits = iter((7.0, 9.5, 6.0))
+
+    def read_wait(session_key):
+        observed_sessions.append(session_key)
+        return next(waits)
+
+    gate = _make_gate(lock_timeout=0.0, human_wait_reader=read_wait)
+    assert gate.excluded_seconds() == 2.5
+    assert gate.excluded_seconds() == 0.0
+    assert observed_sessions == [SESSION, SESSION, SESSION]
+    assert gate.run(lambda: "serialized") == "serialized"
+    assert gate._serialization_lock.acquire(blocking=False)
+    try:
+        assert gate.run(lambda: "unserialized") == "unserialized"
+    finally:
+        gate._serialization_lock.release()
+
+
 class TestHumanWaitTracker:
 
     def test_open_window_counts(self):

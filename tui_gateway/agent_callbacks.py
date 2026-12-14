@@ -36,6 +36,8 @@ def _child_run_active(child_key: str, profile_home) -> bool:
 
 
 def _mirror_subagent_to_child(event_type: str, payload: dict, profile_home) -> None:
+    from tui_gateway.server import _emit
+
     child_key = str(payload.get("child_session_id") or "")
     if not child_key:
         return

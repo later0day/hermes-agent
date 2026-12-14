@@ -342,8 +342,8 @@ def test_persistence_cause_resets_between_turns():
 def test_execute_tool_calls_sequential_flushes_each_tool_result_before_next_dispatch():
     agent = _make_agent()
     tool_calls = [
-        _mock_tool_call(name="web_search", call_id="c1"),
-        _mock_tool_call(name="web_search", call_id="c2"),
+        _mock_tool_call(name="web_search", arguments='{"q":"first"}', call_id="c1"),
+        _mock_tool_call(name="web_search", arguments='{"q":"second"}', call_id="c2"),
     ]
     messages: list = []
     assistant_message = SimpleNamespace(content="", tool_calls=tool_calls)

@@ -43,8 +43,10 @@ def test_inflight_downgrade_probes_die_with_their_caller(tmp_path):
         real_communicate = subprocess.Popen.communicate
 
         def mark_waiting(proc, *args, **kwargs):
-            if proc.args[0] in git_paths:
-                Path(proc.args[0]).with_name("waiting").touch()
+            # Owned probes retain the Python launcher's argv after execvp into Git.
+            for git_path in git_paths:
+                if git_path in proc.args:
+                    Path(git_path).with_name("waiting").touch()
             return real_communicate(proc, *args, **kwargs)
 
         subprocess.Popen.communicate = mark_waiting

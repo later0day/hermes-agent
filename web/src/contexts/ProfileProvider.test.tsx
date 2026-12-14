@@ -14,11 +14,13 @@ import {
 } from "react-router";
 
 vi.mock("@/lib/api", () => ({
-  api: {
+  setManagementProfile: () => {},
+}));
+vi.mock("@/lib/api-profiles", () => ({
+  profilesApi: {
     getProfiles: () => new Promise(() => {}),
     getActiveProfile: () => new Promise(() => {}),
   },
-  setManagementProfile: () => {},
 }));
 
 import { ProfileProvider } from "./ProfileProvider";

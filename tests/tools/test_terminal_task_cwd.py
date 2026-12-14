@@ -3,7 +3,8 @@
 import json
 from types import SimpleNamespace
 
-from tools import terminal_tool, terminal_tool_config
+from tools import terminal_tool
+from terminal_backends import config as terminal_tool_config
 
 
 def _minimal_terminal_config(cwd="/default"):

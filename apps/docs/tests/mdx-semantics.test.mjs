@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { evaluate } from '@mdx-js/mdx';
 import { applyMdxPreset } from 'fumadocs-mdx/config';
@@ -35,6 +36,29 @@ function fenceFrom(page, marker) {
   assert.ok(end !== -1, `closing fence not found after: ${marker}`);
   return page.slice(start, end + 4);
 }
+
+test('embedded MDX and raw Markdown media use the runtime base without changing external sources', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { evaluate } from '@mdx-js/mdx';
+    import { applyMdxPreset } from 'fumadocs-mdx/config';
+    import { createElement } from 'react';
+    import { renderToStaticMarkup } from 'react-dom/server';
+    import * as runtime from 'react/jsx-runtime';
+    import config from ${JSON.stringify(new URL('../source.config.ts', import.meta.url).href)};
+    const options = await applyMdxPreset(config.mdxOptions)('runtime');
+    for (const format of ['md', 'mdx']) {
+      const value = '<img src="/docs/img/docs/cli-layout.svg" alt="CLI" />\\n\\n<video src="/docs/demo.mp4" poster="/docs/img/poster.png"></video>\\n\\n<img src="https://hermesagent.com/docs/img/external.svg" alt="External" />';
+      const module = await evaluate(value, { ...options, ...runtime, format });
+      const html = renderToStaticMarkup(createElement(module.default));
+      assert.match(html, /src="\\/documentation\\/img\\/docs\\/cli-layout.svg"/);
+      assert.match(html, /src="\\/documentation\\/demo.mp4"/);
+      assert.match(html, /poster="\\/documentation\\/img\\/poster.png"/);
+      assert.match(html, /src="https:\\/\\/hermesagent.com\\/docs\\/img\\/external.svg"/);
+    }
+  `], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation' } });
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test('the configured compiler preserves native Markdown disclosures', async () => {
   const html = await render('<details>\n<summary>Show details</summary>\n\nBody.\n\n</details>');

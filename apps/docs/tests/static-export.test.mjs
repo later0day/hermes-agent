@@ -33,8 +33,10 @@ function exportFixture(t, routes = bilingualPages) {
   return appDir;
 }
 
-function runPostbuild(appDir) {
-  return spawnSync(process.execPath, [postbuild, '--app-dir', appDir], { encoding: 'utf8' });
+function runPostbuild(appDir, env = {}) {
+  return spawnSync(process.execPath, [postbuild, '--app-dir', appDir], {
+    encoding: 'utf8', env: { ...process.env, ...env },
+  });
 }
 
 test('the sitemap leaves out the search page, which robots.txt disallows', () => {
@@ -127,6 +129,45 @@ test('legacy aliases preserve language, preview origin, query and fragment', (t)
       assert.equal(destination, origin + target + '?mode=pick&profile=test#install');
     }
   }
+});
+
+test('embedded CSS is rebased before Next hashes and exports its static assets', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { createRequire } from 'node:module';
+    import { getPostCssPlugins } from 'next/dist/build/webpack/config/blocks/css/plugins.js';
+    const require = createRequire(${JSON.stringify(new URL('../package.json', import.meta.url).href)});
+    const postcss = createRequire(require.resolve('next/package.json'))('postcss');
+    const plugins = await getPostCssPlugins(${JSON.stringify(fileURLToPath(new URL('..', import.meta.url)))}, [], true);
+    const source = ${JSON.stringify(`@font-face{src:url('/docs/fonts/inter.woff2')} .mono{src:url("/docs/fonts/mono.woff2")} .raw{src:url(/docs/fonts/raw.woff2)} .external{src:url(https://hermesagent.com/docs/fonts/external.woff2)}`)};
+    const result = await postcss(plugins).process(source, { from: undefined });
+    const pluginFactory = require('./scripts/postcss-docs-base-path.cjs');
+    const turbopackResult = await postcss([pluginFactory({})]).process(source, { from: undefined });
+    assert.equal(turbopackResult.css, result.css);
+    assert.ok(result.css.includes("url('/documentation/fonts/inter.woff2')"), result.css);
+    assert.ok(result.css.includes('url("/documentation/fonts/mono.woff2")'), result.css);
+    assert.ok(result.css.includes('url(/documentation/fonts/raw.woff2)'), result.css);
+    assert.ok(result.css.includes('url(https://hermesagent.com/docs/fonts/external.woff2)'), result.css);
+  `], { cwd: new URL('..', import.meta.url), encoding: 'utf8', env: { ...process.env, NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation' } });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('embedded postbuild rebases native redirects and preserves compiled CSS and canonical URLs', (t) => {
+  const appDir = exportFixture(t);
+  const css = path.join(appDir, 'out/_next/static/app.css');
+  const compiledCss = '@font-face{src:url(\'/documentation/fonts/inter.woff2\')}';
+  mkdirSync(path.dirname(css), { recursive: true });
+  writeFileSync(css, compiledCss);
+
+  const result = runPostbuild(appDir, { NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation' });
+
+  assert.equal(result.status, 0, result.stderr);
+  const html = readFileSync(path.join(appDir, 'out/quickstart/index.html'), 'utf8');
+  assert.ok(html.includes('href="https://hermesagent.com/docs/getting-started/quickstart"'));
+  assert.ok(html.includes('content="0;url=/documentation/getting-started/quickstart"'));
+  assert.ok(html.includes('data-redirect="/documentation/getting-started/quickstart"'));
+  assert.match(html, /<script[^>]+src="\/documentation\/_next\/static\//);
+  assert.equal(readFileSync(css, 'utf8'), compiledCss);
 });
 
 test('postbuild refuses empty exported pages', (t) => {

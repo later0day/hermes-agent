@@ -8,8 +8,14 @@ import shlex
 import sqlite3
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from agent.i18n import t
+
+if TYPE_CHECKING:
+    from gateway.platforms.base import BasePlatformAdapter
+    from gateway.platforms.event import MessageEvent
+    from gateway.session import SessionSource
 
 logger = logging.getLogger("gateway.run")
 
@@ -23,7 +29,7 @@ _ROOM_COMMAND_ERRORS = (
 class _RoomRequest:
     action: str
     args: list[str]
-    source: object
+    source: SessionSource
     here_platform: str
     here_chat_id: str
     here_thread_id: str
@@ -84,7 +90,15 @@ def _room_task_row(task) -> str:
 class GatewayRoomCommandsMixin:
     """Thin parse/render commands; room identity and execution stay in their services."""
 
-    async def _handle_room_command(self, event) -> str:
+    if TYPE_CHECKING:
+        async def _handle_room_plan(self, action: str, args: list[str], source: SessionSource) -> str: ...
+        def _room_create_from_profiles(
+            self, room_id: str, name: str, profiles: list[str], decider_profile: str,
+        ) -> str: ...
+        def _transport_owner(self, source: SessionSource) -> tuple[BasePlatformAdapter, str | None] | None: ...
+        def _reload_room_inbound_sources(self) -> None: ...
+
+    async def _handle_room_command(self, event: MessageEvent) -> str:
         """Handle ``/room`` without blocking the gateway loop on store or service work."""
         text = (event.text or "").strip()
         if text.startswith("/"):
@@ -92,7 +106,7 @@ class GatewayRoomCommandsMixin:
         if text.startswith("room"):
             text = text[len("room"):].lstrip()
         try:
-            tokens = shlex.split(text) if text else []
+            tokens: list[str] = shlex.split(text) if text else []
         except ValueError:
             tokens = text.split()
         if not tokens:
@@ -447,7 +461,7 @@ class GatewayRoomCommandsMixin:
         lines.extend(_room_task_row(task) for task in tasks)
         return "\n".join(lines)
 
-    def _room_local_profiles(self) -> list[str]:
+    def _room_local_profiles(self) -> tuple[str, ...]:
         from tui_gateway.methods_groups import get_hosted_room_service
 
         service = get_hosted_room_service()

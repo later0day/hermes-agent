@@ -44,6 +44,7 @@ from persistence.gateway.hosted_rooms import (
     AuthorityConflictError, EventCursorConflictError, HostedPlacement, HostedTaskIdentity,
     InvalidTaskTransitionError, OwedRevokesFullError, PolicySnapshot, RoomConflictError, RoomStopPendingError,
     grant_digest)
+from persistence.core.identity import JsonValue
 from persistence_assembly import Persistence, store_location
 
 logger = logging.getLogger("gateway.run")
@@ -229,7 +230,7 @@ class HostedRoomService:
         self._approval_stop_lock: Any = None
         try:
             self._pending_actions: dict[tuple[str, str], dict[str, Any]] = (
-                hosted_room_actions.load_pending_actions(self.db_path))
+                hosted_room_actions.load_pending_actions(hosted_room_dag.require_db_path(self.db_path)))
         except Exception:
             logger.warning(
                 "hosted room pending actions could not be restored",
@@ -351,7 +352,7 @@ class HostedRoomService:
                     self.reap_room_processes(room_id, profiles)
                     from gateway import room_mirror_db
 
-                    room_mirror_db.remove_subs_for_room(self.db_path, room_id=room_id)
+                    room_mirror_db.remove_subs_for_room(hosted_room_dag.require_db_path(self.db_path), room_id=room_id)
             except _ROOM_OPERATION_ERRORS as exc:  # one room's cleanup must not stall scheduling for the rest
                 logger.warning("room %s: background process cleanup failed: %s", room_id, exc)
         for room_id in current - set(self._served_rooms):
@@ -469,7 +470,7 @@ class HostedRoomService:
 
     def _relay_action_decisions_once(self) -> int:
         """Deliver exact durable decisions only in the process owning a session."""
-        decisions = hosted_room_actions.load_undelivered_decisions(self.db_path)
+        decisions = hosted_room_actions.load_undelivered_decisions(hosted_room_dag.require_db_path(self.db_path))
         if not decisions:
             return 0
         self._refresh_pending_actions()
@@ -495,7 +496,7 @@ class HostedRoomService:
                 # Never transfer a queued choice to a replacement action that
                 # happens to reuse its external request id.
                 hosted_room_actions.mark_decision_delivered(
-                    self.db_path,
+                    hosted_room_dag.require_db_path(self.db_path),
                     room_id=room_id,
                     member_id=member_id,
                     action_id=action_id,
@@ -523,7 +524,7 @@ class HostedRoomService:
                 logger.warning("Room action decision remains undelivered: %s", exc)
                 continue
             hosted_room_actions.mark_decision_delivered(
-                self.db_path,
+                hosted_room_dag.require_db_path(self.db_path),
                 room_id=room_id,
                 member_id=member_id,
                 action_id=action_id,
@@ -826,7 +827,7 @@ class HostedRoomService:
 
     def _refresh_pending_actions(self) -> None:
         """Refresh durable actions so a separate Dashboard sees gateway writes."""
-        restored = hosted_room_actions.load_pending_actions(self.db_path)
+        restored = hosted_room_actions.load_pending_actions(hosted_room_dag.require_db_path(self.db_path))
         with self._state_lock:
             self._pending_actions = restored
 
@@ -860,12 +861,12 @@ class HostedRoomService:
         self, room_id: str, member_id: str, action: Mapping[str, Any] | None) -> None:
         # Durable first (hosted_room_actions survives a gateway restart), then the in-memory mirror.
         if action is None:
-            hosted_room_actions.clear_pending_action(self.db_path, room_id=room_id, member_id=member_id)
+            hosted_room_actions.clear_pending_action(hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
             with self._policy_lock, self._state_lock:
                 self._pending_actions.pop((room_id, member_id), None)
             return
         normalized = {**action, "member_id": member_id, "created_at": float(action.get("created_at") or time.time())}
-        hosted_room_actions.set_pending_action(self.db_path, room_id=room_id, member_id=member_id, action=normalized)
+        hosted_room_actions.set_pending_action(hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id, action=normalized)
         with self._policy_lock, self._state_lock:
             self._pending_actions[(room_id, member_id)] = normalized
 
@@ -1365,7 +1366,7 @@ class HostedRoomService:
                                    and (action.get("task_id"), action.get("execution_generation")) in stopped]
             for _room_id, member_id in stopped_actions:
                 hosted_room_actions.clear_pending_action(
-                    self.db_path, room_id=room_id, member_id=member_id)
+                    hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
             with self._state_lock:
                 for key in stopped_actions:
                     self._pending_actions.pop(key, None)
@@ -1508,11 +1509,11 @@ class HostedRoomService:
             live = _approvable_attempts(driver.list_tasks(self.store, placement=self.placement, room_id=room_id))
             with self._policy_lock, self._state_lock:
                 action = self._pending_actions.get(key)
-                if not requested_approval_id or not matches(action):
+                if action is None or not requested_approval_id or not matches(action):
                     raise RuntimeError("room approval is no longer pending")
                 if (member_id, task_id, execution_generation) not in live:
                     hosted_room_actions.clear_pending_action(
-                        self.db_path, room_id=room_id, member_id=member_id)
+                        hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
                     with self._state_lock:
                         self._pending_actions.pop(key, None)
                     raise RuntimeError("room approval is no longer pending")
@@ -1521,7 +1522,7 @@ class HostedRoomService:
             owns_session = getattr(self.rpc, "owns_session", None)
             if route is None and callable(owns_session) and not owns_session(str(action.get("session_id") or "")):
                 outcome = hosted_room_actions.request_action_decision(
-                    self.db_path, room_id=room_id, member_id=member_id,
+                    hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id,
                     action_id=str(action.get("action_id") or requested_approval_id),
                     decision={"choice": choice, "task_id": task_id, "execution_generation": execution_generation,
                               "request_id": requested_approval_id})
@@ -1532,7 +1533,7 @@ class HostedRoomService:
             with self._policy_lock:
                 if matches(self._pending_actions.get(key)):
                     hosted_room_actions.clear_pending_action(
-                        self.db_path, room_id=room_id, member_id=member_id)
+                        hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
                     with self._state_lock:
                         self._pending_actions.pop(key, None)
         self.runtime.wakeup()
@@ -1759,7 +1760,7 @@ class HostedRoomService:
             if callable(owns_session) and not owns_session(session_id):
                 try:
                     outcome = hosted_room_actions.request_action_decision(
-                        self.db_path,
+                        hosted_room_dag.require_db_path(self.db_path),
                         room_id=room_id,
                         member_id=key[1],
                         action_id=action_id,
@@ -1807,28 +1808,19 @@ class HostedRoomService:
         return {"ok": True, "message": f"Action {decision}d"}
 
     def peer_grants(self, room_id: str) -> dict[str, Any]:
-        """Return peer route grants with status, catalog, and linkage info."""
+        """Return peer route grants with status and linkage info."""
         routes = self._route_statuses(room_id)
-        # Enrich with catalog info from stored links
-        enriched: list[dict[str, Any]] = []
+        enriched: list[dict[str, JsonValue]] = []
         with self._policy_lock:
             for r in routes:
-                entry = dict(r)
+                entry: dict[str, JsonValue] = dict(r)
                 key = (r["room_id"], r["member_id"])
                 route = self.peer_routes.get(key)
                 if route is not None:
-                    entry["target_profile"] = getattr(route, "target_profile", None)
-                    entry["target_install_id"] = getattr(route, "target_install_id", None)
-                    entry["capability_digest"] = getattr(route, "capability_digest", None)
-                    entry["execution_policy_digest"] = getattr(route, "execution_policy_digest", None)
-                    if hasattr(route, "catalog"):
-                        cat = getattr(route, "catalog", None)
-                        if cat is not None:
-                            entry["execution_policy"] = (
-                                cat.execution_policy.as_mapping()
-                                if hasattr(cat, "execution_policy")
-                                else None
-                            )
+                    entry["target_profile"] = route.target_profile
+                    entry["target_install_id"] = route.target_install_id
+                    entry["capability_digest"] = route.capability_digest
+                    entry["execution_policy_digest"] = route.execution_policy_digest
                 enriched.append(entry)
         return {"room_id": room_id, "peer_grants": enriched}
 

@@ -138,27 +138,21 @@ def test_dry_run_no_write(tmp_path):
          "role": "assistant", "content": "routing", "timestamp": 2.0},
         {"session_id": "s2", "session_key": "room_member:room_1:m1",
          "role": "assistant", "content": "reply", "timestamp": 3.0},
+        {"session_id": "s1", "session_key": "room_observer:room_1",
+         "role": "tool", "content": "tool reply", "timestamp": 4.0},
+        {"session_id": "s1", "session_key": "room_observer:room_1",
+         "role": "system", "content": "skip", "timestamp": 0.0},
     ])
 
     counts = migrate(
         state_db=state_db, rooms_db=rooms_db, messages_db=msgs_db, dry_run=True,
     )
-    assert counts.messages_migrated == 3
+    assert counts.messages_migrated == 4
     assert counts.observer_rows == 1
     assert counts.member_rows == 1
+    assert counts.tool_result_rows == 1
     assert counts.user_rows == 1
-    # No write in dry-run — target file may or may not exist but should be empty
-    if msgs_db.exists():
-        conn = sqlite3.connect(str(msgs_db))
-        try:
-            tables = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_room_messages'"
-            ).fetchall()
-            if tables:
-                cnt = conn.execute("SELECT COUNT(*) FROM agent_room_messages").fetchone()[0]
-                assert cnt == 0
-        finally:
-            conn.close()
+    assert not msgs_db.exists()
 
 
 def test_actual_write_creates_ordered_rows(tmp_path):
@@ -175,6 +169,10 @@ def test_actual_write_creates_ordered_rows(tmp_path):
          "role": "user", "content": "hi", "timestamp": 1.0},
         {"session_id": "s1", "session_key": "room_observer:room_1",
          "role": "assistant", "content": "routing", "timestamp": 2.0},
+        {"session_id": "s1", "session_key": "room_observer:room_1",
+         "role": "tool", "content": "tool reply", "timestamp": 2.0},
+        {"session_id": "s1", "session_key": "room_observer:room_1",
+         "role": "system", "content": "skip", "timestamp": 0.0},
     ])
 
     # Initialize target schema
@@ -184,22 +182,32 @@ def test_actual_write_creates_ordered_rows(tmp_path):
     counts = migrate(
         state_db=state_db, rooms_db=rooms_db, messages_db=msgs_db, dry_run=False,
     )
-    assert counts.messages_migrated == 3
+    assert counts.messages_migrated == 4
+    assert counts.observer_rows == 1
+    assert counts.member_rows == 1
+    assert counts.tool_result_rows == 1
+    assert counts.user_rows == 1
 
-    # Verify canonical ordering
+    # Reopening observes committed rows ordered by timestamp then message id.
     conn = sqlite3.connect(str(msgs_db))
     try:
         rows = conn.execute(
             "SELECT sequence, sender_kind, content FROM agent_room_messages "
             "WHERE room_id='room_1' ORDER BY sequence"
         ).fetchall()
+        next_seq = conn.execute(
+            "SELECT next_seq FROM agent_room_message_seq WHERE room_id='room_1'"
+        ).fetchone()[0]
     finally:
         conn.close()
 
-    assert [r[0] for r in rows] == [1, 2, 3]
-    assert rows[0][2] == "hi"
-    assert rows[1][2] == "routing"
-    assert rows[2][2] == "reply"
+    assert rows == [
+        (1, "user", "hi"),
+        (2, "observer", "routing"),
+        (3, "tool_result", "tool reply"),
+        (4, "member", "reply"),
+    ]
+    assert next_seq == 5
 
 
 def test_idempotent_rerun(tmp_path):

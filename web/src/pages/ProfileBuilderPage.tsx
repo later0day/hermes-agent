@@ -12,6 +12,7 @@ import { Checkbox } from "@nous-research/ui/ui/components/checkbox";
 import { Toast } from "@nous-research/ui/ui/components/toast";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
 import { api } from "@/lib/api";
+import { profilesApi } from "@/lib/api-profiles";
 import type {
   McpHttpAuth,
   McpServerCreate,
@@ -294,7 +295,7 @@ export default function ProfileBuilderPage() {
     }
     setCreating(true);
     try {
-      const res = await api.createProfile({
+      const res = await profilesApi.createProfile({
         name: n,
         clone_from: null,
         description: description.trim() || undefined,

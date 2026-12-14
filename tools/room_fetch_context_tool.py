@@ -67,10 +67,7 @@ class _BoundToken:
         self._token = token
 
     def reset(self) -> None:
-        try:
-            _ROOM_CONTEXT.reset(self._token)
-        except Exception:
-            pass
+        _ROOM_CONTEXT.reset(self._token)
 
 
 def bind_room_context(
@@ -134,7 +131,10 @@ def room_fetch_context(
     try:
         all_rows = store.list_messages(ctx.room_id)
     except Exception as exc:
-        logger.warning("room_fetch_context: list_messages failed: %s", exc)
+        logger.warning(
+            "room_fetch_context: list_messages failed (%s)", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
         return _err(f"failed to read room history: {exc}")
 
     has_range = start_seq is not None or end_seq is not None

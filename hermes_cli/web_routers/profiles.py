@@ -36,6 +36,7 @@ from fastapi.responses import FileResponse
 
 from hermes_cli.session_listing import subagent_listing_scope
 from hermes_cli.web_deps import late
+from hermes_cli.web_routers import skills as _skills_routes
 from hermes_cli.config import get_process_hermes_home
 from hermes_cli.isolated_scope import scope_to_launch_profile
 from hermes_cli.managed_scope import get_managed_dir
@@ -49,13 +50,13 @@ from hermes_cli.web_server_sessions import _open_session_db_at_path, _session_ro
 from gateway.session_persistence import owner_rule
 from persistence import AuthorityRefusal, SessionId, StorageState
 from persistence.conversation.sessions import SessionCountQuery, SessionQuery, SessionWindow
-from persistence_assembly import profile_scope, storage_health, store_location
+from persistence_assembly import live_stores, profile_scope, storage_health, store_location
 from starlette.concurrency import run_in_threadpool
 from hermes_cli.web_models import (
     ProfileCreate, ProfileActiveUpdate, ProfileExport, ProfileImport, ProfileRename,
     ProfileSoulUpdate, ProfileMemoryUpdate, ProfileDescriptionUpdate, ProfileModelUpdate,
-    ProfileDescribeAuto, ProfileTemplateUpdate, ProfileMetadataUpdate, ProfileSkillsCopy,
-    ProfileSkillManifestUpdate, SourceBindingUpdate, SourceBindingTaskCreate,
+    ProfileDescribeAuto, ProfileTemplateUpdate, ProfileMetadataUpdate,
+    SourceBindingUpdate, SourceBindingTaskCreate,
     SessionPrScanBody, ProfileChatBinding)
 from hermes_cli.web_server_profiles import _hermes_home_scope
 from hermes_cli.profile_provision import write_profile_model as _write_profile_model
@@ -268,16 +269,22 @@ def _read_profile_db(name: str, home, errors: Optional[list[dict[str, str]]],
     if not db_path.exists():
         return None
     store = None
+    close_store = False
     try:
-        store = _open_session_db_at_path(db_path, read_only=True)
-        return fn(store)
+        with live_stores() as active:
+            store = next((candidate for candidate in active
+                          if store_location(candidate.scope) == db_path), None)
+            if store is None:
+                store = _open_session_db_at_path(db_path, read_only=True)
+                close_store = True
+            return fn(store)
     except Exception as exc:
         _warn_profile_read_error(name, exc)
         if errors is not None:
             errors.append({"profile": name, "error": str(exc)})
         return None
     finally:
-        if store is not None:
+        if close_store and store is not None:
             store.close()
 
 
@@ -307,12 +314,14 @@ def _stat_fingerprint(path: Path):
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
-def _sidebar_db_fingerprint(db_path: Path):
+def _sidebar_db_fingerprint(db_path: Path, *, live_writer: bool = False):
     """Track SQLite content changes through the main DB and its WAL."""
-    # SQLite creates a 0-byte -wal on read-only open when no writer is active; empty WAL carries zero frames.
+    # A borrowed writer's pure reads can relock its WAL and change only ctime.
     wal_fp = _stat_fingerprint(Path(f"{db_path}-wal"))
     if wal_fp is not None and wal_fp[2] == 0:
         wal_fp = None
+    if live_writer and wal_fp is not None:
+        wal_fp = wal_fp[:-1]
     return (_stat_fingerprint(db_path), wal_fp)
 
 
@@ -332,17 +341,20 @@ def _sidebar_targets_fingerprint(
 ) -> tuple[Any, ...]:
     targets = _scoped_profile_targets(log_label, profile)
     entries = []
-    for name, home in targets:
-        home_path = Path(home)
-        scope = profile_scope(home=home_path)
-        db_path = store_location(scope)
-        db_fp = (str(db_path), _sidebar_db_fingerprint(db_path)) if db_path is not None else None
-        projects_fp = _sidebar_db_fingerprint(home_path / "projects.db") if include_projects_db else None
-        storage_fp = storage_health(scope).storage_state().value if include_storage_state else None
-        entries.append((
-            name, str(home_path), db_fp, _stat_fingerprint(home_path / "config.yaml"),
-            projects_fp, storage_fp,
-        ))
+    with live_stores() as active:
+        live_db_paths = {store_location(candidate.scope) for candidate in active}
+        for name, home in targets:
+            home_path = Path(home)
+            scope = profile_scope(home=home_path)
+            db_path = store_location(scope)
+            db_fp = (str(db_path), _sidebar_db_fingerprint(
+                db_path, live_writer=db_path in live_db_paths)) if db_path is not None else None
+            projects_fp = _sidebar_db_fingerprint(home_path / "projects.db") if include_projects_db else None
+            storage_fp = storage_health(scope).storage_state().value if include_storage_state else None
+            entries.append((
+                name, str(home_path), db_fp, _stat_fingerprint(home_path / "config.yaml"),
+                projects_fp, storage_fp,
+            ))
     return (_managed_config_fingerprint(), tuple(entries))
 
 
@@ -1828,140 +1840,7 @@ async def describe_profile_endpoint(name: str, body: ProfileDescribeAuto):
     }
 
 
-@router.get("/api/profiles/{name}/skills")
-async def get_profile_skills(name: str):
-    profile_dir = _resolve_profile_dir(name)
-    return {"skills": profile_helpers._profile_skills_summary(profile_dir, limit=None)}
-
-
-@router.post("/api/profiles/{name}/skills/copy")
-async def copy_profile_skills(name: str, body: ProfileSkillsCopy):
-    def _copy() -> dict[str, Any]:
-        import shutil
-        from hermes_cli import profiles as profiles_mod
-        target_name = profiles_mod.normalize_profile_name(name)
-        source_name = profiles_mod.normalize_profile_name(body.source_profile or "default")
-        if target_name == source_name:
-            raise HTTPException(status_code=400, detail="source_profile must be different from target profile")
-        target_dir = _resolve_profile_dir(target_name)
-        source_dir = _resolve_profile_dir(source_name)
-        source_skills = source_dir / "skills"
-        requested = body.skills
-        if not source_skills.is_dir():
-            if requested:
-                for skill_name in requested:
-                    profile_helpers._normalize_skill_copy_name(skill_name)
-                raise HTTPException(status_code=404, detail=f"Source profile '{source_name}' has no skills")
-            return {
-                "ok": True, "source_profile": source_name, "target_profile": target_name,
-                "copied_skills": [], "skills": profile_helpers._profile_skills_summary(target_dir),
-            }
-        target_skills = target_dir / "skills"
-        target_skills.mkdir(parents=True, exist_ok=True)
-        copied: list[str] = []
-        if requested:
-            for skill_name in sorted(set(requested)):
-                copied.append(profile_helpers._copy_profile_skill(source_skills, target_skills, skill_name))
-        else:
-            for item in source_skills.iterdir():
-                if item.name in {".hub", ".git"}:
-                    continue
-                dest = target_skills / item.name
-                try:
-                    if item.is_dir():
-                        shutil.copytree(item, dest, dirs_exist_ok=True)
-                    else:
-                        shutil.copy2(item, dest)
-                    copied.append(item.name)
-                except OSError as exc:
-                    raise HTTPException(status_code=500, detail=f"Could not copy skills: {exc}")
-        result = {
-            "ok": True, "source_profile": source_name, "target_profile": target_name,
-            "copied_skills": sorted(copied),
-            "skills": profile_helpers._profile_skills_summary(target_dir),
-        }
-        try:
-            from gateway.agent_audit import append_agent_audit_event
-            append_agent_audit_event(
-                "agent.skills_copy", actor_user_id="dashboard", actor_user_name="Dashboard",
-                profile_name=target_name,
-                before={"count": len(requested or []) if requested else None},
-                after={
-                    "source_profile": source_name, "copied_skills": result["copied_skills"],
-                    "skill_count": result["skills"]["count"],
-                },
-            )
-        except Exception:
-            logger.debug("Failed to append profile skills copy audit event", exc_info=True)
-        return result
-    return await run_in_threadpool(_copy)
-
-
-@router.get("/api/profiles/{name}/skills/{skill_path:path}/manifest")
-async def get_profile_skill_manifest(name: str, skill_path: str):
-    profile_dir = _resolve_profile_dir(name)
-    safe_name, manifest = profile_helpers._resolve_profile_skill_manifest(profile_dir, skill_path)
-    try:
-        content = manifest.read_text(encoding="utf-8-sig", errors="replace")
-        size = manifest.stat().st_size
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"Could not read skill '{safe_name}': {exc}")
-    return {"skill": safe_name, "path": str(manifest), "content": content, "bytes": size}
-
-
-@router.put("/api/profiles/{name}/skills/{skill_path:path}/manifest")
-async def update_profile_skill_manifest(
-    name: str, skill_path: str, body: ProfileSkillManifestUpdate,
-):
-    from hermes_cli import profiles as profiles_mod
-    target_name = profiles_mod.normalize_profile_name(name)
-    if target_name == "default":
-        raise HTTPException(status_code=400, detail="Default profile skills cannot be edited from the dashboard")
-    profile_dir = _resolve_profile_dir(target_name)
-    safe_name, manifest = profile_helpers._resolve_profile_skill_manifest(profile_dir, skill_path)
-    try:
-        before_bytes = manifest.stat().st_size
-        manifest.write_text(body.content, encoding="utf-8")
-        after_bytes = manifest.stat().st_size
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"Could not write skill '{safe_name}': {exc}")
-    try:
-        from gateway.agent_audit import append_agent_audit_event
-        append_agent_audit_event(
-            "agent.skill_update", actor_user_id="dashboard", actor_user_name="Dashboard",
-            profile_name=target_name, before={"skill": safe_name, "bytes": before_bytes},
-            after={"skill": safe_name, "bytes": after_bytes},
-        )
-    except Exception:
-        logger.debug("Failed to append profile skill update audit event", exc_info=True)
-    return {
-        "ok": True, "skill": safe_name, "path": str(manifest), "bytes": after_bytes,
-        "skills": profile_helpers._profile_skills_summary(profile_dir),
-    }
-
-
-@router.delete("/api/profiles/{name}/skills/{skill_path:path}")
-async def delete_profile_skill(name: str, skill_path: str):
-    from hermes_cli import profiles as profiles_mod
-    target_name = profiles_mod.normalize_profile_name(name)
-    if target_name == "default":
-        raise HTTPException(status_code=400, detail="Default profile skills cannot be deleted from the dashboard")
-    profile_dir = _resolve_profile_dir(target_name)
-    deleted_skill = profile_helpers._delete_profile_skill(profile_dir, skill_path)
-    result = {
-        "ok": True, "profile": target_name, "deleted_skill": deleted_skill,
-        "skills": profile_helpers._profile_skills_summary(profile_dir),
-    }
-    try:
-        from gateway.agent_audit import append_agent_audit_event
-        append_agent_audit_event(
-            "agent.skill_delete", actor_user_id="dashboard", actor_user_name="Dashboard",
-            profile_name=target_name, before={"skill": deleted_skill},
-            after={"skill_count": result["skills"]["count"]},
-        )
-    except Exception:
-        logger.debug("Failed to append profile skill delete audit event", exc_info=True)
-    return result
+router.include_router(_skills_routes.profiles_router)
 
 
 @router.get("/api/agent/audit")

@@ -1,14 +1,16 @@
 """Skills dashboard routes.
 
-Two routers because global route order matters: ``hub_router`` (skills-hub
+Three routers because global route order matters: ``hub_router`` (skills-hub
 install/search/scan) was registered before the profiles router include in
-web_server, the plain skills CRUD ``router`` after it — each is mounted at its
-original registration point.  Shared helpers are reached via the late-binding
-seam so ``monkeypatch.setattr(<owning module>, ...)`` keeps working.
+web_server, ``profiles_router`` within it, and the plain skills CRUD ``router``
+after it — each is mounted at its original registration point. Shared helpers
+are reached via the late-binding seam so ``monkeypatch.setattr(<owning module>,
+...)`` keeps working.
 """
 
 import asyncio
-from typing import Optional
+import logging
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException
 from starlette.concurrency import run_in_threadpool
@@ -16,8 +18,10 @@ from starlette.concurrency import run_in_threadpool
 from hermes_cli.web_read_coalescing import coalesced_read
 
 from hermes_cli.web_deps import late
+from hermes_cli import web_server_profiles as profile_helpers
 from hermes_cli.web_server_profiles import _hub_action_name, _installed_hub_identifiers
 from hermes_cli.web_models import (
+    ProfileSkillsCopy, ProfileSkillManifestUpdate,
     SkillContentUpdate, SkillCreate, SkillInstallRequest, SkillLock, SkillToggle,
     SkillUninstallRequest, SkillsUpdateRequest)
 from hermes_cli.web_routers._common import (
@@ -25,8 +29,11 @@ from hermes_cli.web_routers._common import (
     require, scoped_to_thread, spawn_profile_action)
 
 hub_router = APIRouter()
+profiles_router = APIRouter()
 router = APIRouter()
 
+logger = logging.getLogger("hermes_cli.web_server")
+_resolve_profile_dir = late("_resolve_profile_dir", "hermes_cli.web_server_profiles")
 _config_profile_scope = late("_config_profile_scope", "hermes_cli.web_server_profiles")
 load_config = late("load_config", "hermes_cli.config")
 # Labels per hub source id (matches `hermes skills search` provenance); keep in
@@ -361,6 +368,142 @@ async def scan_skill_hub(identifier: str = "", profile: Optional[str] = None):
         }
 
     return await _hub_lookup(_run, ident, "skills hub scan failed", "Hub scan failed")
+
+
+@profiles_router.get("/api/profiles/{name}/skills")
+async def get_profile_skills(name: str):
+    profile_dir = _resolve_profile_dir(name)
+    return {"skills": profile_helpers._profile_skills_summary(profile_dir, limit=None)}
+
+
+@profiles_router.post("/api/profiles/{name}/skills/copy")
+async def copy_profile_skills(name: str, body: ProfileSkillsCopy):
+    def _copy() -> dict[str, Any]:
+        import shutil
+        from hermes_cli import profiles as profiles_mod
+        target_name = profiles_mod.normalize_profile_name(name)
+        source_name = profiles_mod.normalize_profile_name(body.source_profile or "default")
+        if target_name == source_name:
+            raise HTTPException(status_code=400, detail="source_profile must be different from target profile")
+        target_dir = _resolve_profile_dir(target_name)
+        source_dir = _resolve_profile_dir(source_name)
+        source_skills = source_dir / "skills"
+        requested = body.skills
+        if not source_skills.is_dir():
+            if requested:
+                for skill_name in requested:
+                    profile_helpers._normalize_skill_copy_name(skill_name)
+                raise HTTPException(status_code=404, detail=f"Source profile '{source_name}' has no skills")
+            return {
+                "ok": True, "source_profile": source_name, "target_profile": target_name,
+                "copied_skills": [], "skills": profile_helpers._profile_skills_summary(target_dir),
+            }
+        target_skills = target_dir / "skills"
+        target_skills.mkdir(parents=True, exist_ok=True)
+        copied: list[str] = []
+        if requested:
+            for skill_name in sorted(set(requested)):
+                copied.append(profile_helpers._copy_profile_skill(source_skills, target_skills, skill_name))
+        else:
+            for item in source_skills.iterdir():
+                if item.name in {".hub", ".git"}:
+                    continue
+                dest = target_skills / item.name
+                try:
+                    if item.is_dir():
+                        shutil.copytree(item, dest, dirs_exist_ok=True)
+                    else:
+                        shutil.copy2(item, dest)
+                    copied.append(item.name)
+                except OSError as exc:
+                    raise HTTPException(status_code=500, detail=f"Could not copy skills: {exc}")
+        result = {
+            "ok": True, "source_profile": source_name, "target_profile": target_name,
+            "copied_skills": sorted(copied),
+            "skills": profile_helpers._profile_skills_summary(target_dir),
+        }
+        try:
+            from gateway.agent_audit import append_agent_audit_event
+            append_agent_audit_event(
+                "agent.skills_copy", actor_user_id="dashboard", actor_user_name="Dashboard",
+                profile_name=target_name,
+                before={"count": len(requested or []) if requested else None},
+                after={
+                    "source_profile": source_name, "copied_skills": result["copied_skills"],
+                    "skill_count": result["skills"]["count"],
+                },
+            )
+        except Exception:
+            logger.debug("Failed to append profile skills copy audit event", exc_info=True)
+        return result
+    return await run_in_threadpool(_copy)
+
+
+@profiles_router.get("/api/profiles/{name}/skills/{skill_path:path}/manifest")
+async def get_profile_skill_manifest(name: str, skill_path: str):
+    profile_dir = _resolve_profile_dir(name)
+    safe_name, manifest = profile_helpers._resolve_profile_skill_manifest(profile_dir, skill_path)
+    try:
+        content = manifest.read_text(encoding="utf-8-sig", errors="replace")
+        size = manifest.stat().st_size
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not read skill '{safe_name}': {exc}")
+    return {"skill": safe_name, "path": str(manifest), "content": content, "bytes": size}
+
+
+@profiles_router.put("/api/profiles/{name}/skills/{skill_path:path}/manifest")
+async def update_profile_skill_manifest(
+    name: str, skill_path: str, body: ProfileSkillManifestUpdate,
+):
+    from hermes_cli import profiles as profiles_mod
+    target_name = profiles_mod.normalize_profile_name(name)
+    if target_name == "default":
+        raise HTTPException(status_code=400, detail="Default profile skills cannot be edited from the dashboard")
+    profile_dir = _resolve_profile_dir(target_name)
+    safe_name, manifest = profile_helpers._resolve_profile_skill_manifest(profile_dir, skill_path)
+    try:
+        before_bytes = manifest.stat().st_size
+        manifest.write_text(body.content, encoding="utf-8")
+        after_bytes = manifest.stat().st_size
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not write skill '{safe_name}': {exc}")
+    try:
+        from gateway.agent_audit import append_agent_audit_event
+        append_agent_audit_event(
+            "agent.skill_update", actor_user_id="dashboard", actor_user_name="Dashboard",
+            profile_name=target_name, before={"skill": safe_name, "bytes": before_bytes},
+            after={"skill": safe_name, "bytes": after_bytes},
+        )
+    except Exception:
+        logger.debug("Failed to append profile skill update audit event", exc_info=True)
+    return {
+        "ok": True, "skill": safe_name, "path": str(manifest), "bytes": after_bytes,
+        "skills": profile_helpers._profile_skills_summary(profile_dir),
+    }
+
+
+@profiles_router.delete("/api/profiles/{name}/skills/{skill_path:path}")
+async def delete_profile_skill(name: str, skill_path: str):
+    from hermes_cli import profiles as profiles_mod
+    target_name = profiles_mod.normalize_profile_name(name)
+    if target_name == "default":
+        raise HTTPException(status_code=400, detail="Default profile skills cannot be deleted from the dashboard")
+    profile_dir = _resolve_profile_dir(target_name)
+    deleted_skill = profile_helpers._delete_profile_skill(profile_dir, skill_path)
+    result = {
+        "ok": True, "profile": target_name, "deleted_skill": deleted_skill,
+        "skills": profile_helpers._profile_skills_summary(profile_dir),
+    }
+    try:
+        from gateway.agent_audit import append_agent_audit_event
+        append_agent_audit_event(
+            "agent.skill_delete", actor_user_id="dashboard", actor_user_name="Dashboard",
+            profile_name=target_name, before={"skill": deleted_skill},
+            after={"skill_count": result["skills"]["count"]},
+        )
+    except Exception:
+        logger.debug("Failed to append profile skill delete audit event", exc_info=True)
+    return result
 
 
 @router.get("/api/skills")

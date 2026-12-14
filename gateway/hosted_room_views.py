@@ -15,6 +15,7 @@ from gateway import hosted_room_driver as driver
 from gateway import hosted_rooms
 from gateway import room_task_dag as dag
 from gateway.hosted_room_actions import load_pending_actions
+from persistence.gateway.hosted_rooms import HostedPlacement
 
 
 def _identity_dict(value: Any) -> dict[str, str]:
@@ -291,7 +292,7 @@ def room_summary(
     return result
 
 
-def _recent_log(store, *, placement: str, room_id: str) -> dict:
+def _recent_log(store, *, placement: HostedPlacement, room_id: str) -> dict:
     """The newest ``MAX_LOG_LIMIT`` events of a room. A single read from seq 0 returns the OLDEST page
     (ascending, also byte-capped), so a room past one page showed its start and never its latest
     messages or final report; page forward from the tail window and keep the newest events."""
@@ -312,7 +313,7 @@ def _recent_log(store, *, placement: str, room_id: str) -> dict:
     return {**page, "events": events[-limit:]}
 
 
-def build_room_workspace(store, *, placement: str, db_path: Path | str, room_id: str) -> dict[str, Any]:
+def build_room_workspace(store, *, placement: HostedPlacement, db_path: Path | str, room_id: str) -> dict[str, Any]:
     """Load existing stores into a bounded, disposable Room read model."""
     room = hosted_rooms.room_state(store, placement=placement, room_id=room_id, include_disbanded=True)
     manual = dag.list_tasks(db_path, room_id=room_id)
@@ -326,6 +327,8 @@ def build_room_workspace(store, *, placement: str, db_path: Path | str, room_id:
             continue
         action = {**value, "room_id": action_room, "member_id": member_id}
         action_id = str(action.get("action_id") or action.get("request_id") or "")
+        detail = action.get("detail") or action.get("approval") or {}
+        detail = detail if isinstance(detail, Mapping) else {}
         persisted_actions.append(
             {
                 "room_id": action_room,
@@ -339,8 +342,8 @@ def build_room_workspace(store, *, placement: str, db_path: Path | str, room_id:
                     "redacted": True,
                     "request_id": action_id,
                     "tool_name": str(
-                        (action.get("detail") or action.get("approval") or {}).get("tool_name")
-                        or (action.get("detail") or action.get("approval") or {}).get("tool")
+                        detail.get("tool_name")
+                        or detail.get("tool")
                         or ""
                     ) or None,
                 },

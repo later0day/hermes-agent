@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Optional
 
+from terminal_backends import terminal_scope
 from tools.context import is_interrupted
 
 logger = logging.getLogger("terminal_backends.process_registry")
@@ -21,10 +22,8 @@ logger = logging.getLogger("terminal_backends.process_registry")
 
 def max_wait_timeout() -> int:
     """``TERMINAL_TIMEOUT``: the default wait, and the cap on a requested one."""
-    from terminal_backends.terminal_scope import terminal_env
-
     try:
-        return int(terminal_env("TERMINAL_TIMEOUT", "180"))
+        return int(terminal_scope.terminal_env("TERMINAL_TIMEOUT", "180"))
     except (ValueError, TypeError):
         return 180
 

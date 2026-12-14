@@ -99,8 +99,10 @@ def _run(home, monkeypatch, *batches, dedup_reset_before: tuple[int, ...] = ()) 
 
 def test_views_after_a_per_result_spill_lead_back_to_the_skill(home, monkeypatch):
     _write_skill(home, "big-skill", 150_000)
+    _write_skill(home, "separator", 300)
 
-    rows = _run(home, monkeypatch, *(_views(view, "big-skill") for view in ("first", "again", "third")))
+    rows = _run(home, monkeypatch, _views("first", "big-skill", "separator"),
+                _views("again", "big-skill", "separator"), _views("third", "big-skill"))
 
     spill_path = extract_persisted_path(rows["first_big-skill"])
     assert spill_path
@@ -129,7 +131,7 @@ def test_view_delivered_whole_with_a_guardrail_warning_keeps_its_entry(home, mon
     for name in ("skill-a", "skill-b"):
         _write_skill(home, name, 2_000)
 
-    rows = _run(home, monkeypatch, _views("first", "skill-a", "skill-b"), _views("again", "skill-a"),
+    rows = _run(home, monkeypatch, _views("first", "skill-a", "skill-b"), _views("again", "skill-a", "skill-b"),
                 _views("third", "skill-a"), dedup_reset_before=(1,))
 
     assert "Step for skill-a" in rows["again_skill-a"] and "Tool loop warning" in rows["again_skill-a"]
@@ -140,12 +142,28 @@ def test_dedup_stub_row_does_not_release_the_entry_it_points_at(home, monkeypatc
     # The stub is never the recorded result, so a release keyed on the stub's own call would drop the
     # entry and the third view would serve the whole skill again.
     _write_skill(home, "small-skill", 900)
+    _write_skill(home, "separator", 300)
 
-    rows = _run(home, monkeypatch, *(_views(view, "small-skill") for view in ("first", "again", "third")))
+    rows = _run(home, monkeypatch, _views("first", "small-skill", "separator"),
+                _views("again", "small-skill", "separator"), _views("third", "small-skill"))
 
     assert "Step for small-skill" in rows["first_small-skill"]
     for view in ("again_small-skill", "third_small-skill"):
         assert STUB_MARKER in rows[view] and "Step for small-skill" not in rows[view]
+
+
+def test_adjacent_repeat_references_the_retained_skill_and_finalizes(home, monkeypatch):
+    _write_skill(home, "small-skill", 900)
+    _write_skill(home, "separator", 300)
+
+    rows = _run(home, monkeypatch, _views("first", "small-skill"),
+                _views("again", "small-skill"), _views("third", "separator"))
+
+    assert "Step for small-skill" in rows["first_small-skill"]
+    assert "first_small-skill" in rows["again_small-skill"]
+    assert "identical_read_replay" in rows["again_small-skill"]
+    assert "Step for small-skill" not in rows["again_small-skill"]
+    assert "third_separator" not in rows
 
 
 @contextlib.contextmanager

@@ -70,7 +70,9 @@ def main() -> None:
     from pm.runtime_stage import stage_runtime
 
     worker = root / "pm" / "worker.py"
-    worker_python = stage_runtime(Path(uv), Path(sys.executable), temp / "pm-runtime")
+    wheelhouse = Path(sys.prefix) / "pm-wheelhouse"
+    worker_python = stage_runtime(Path(uv), Path(sys.executable), temp / "pm-runtime",
+                                  wheelhouse=wheelhouse if wheelhouse.is_dir() else None)
     worker_code = (
         "import runpy, sys; from pathlib import Path; "
         f"sys.path.insert(0, {str(root)!r}); import pm._uv; "

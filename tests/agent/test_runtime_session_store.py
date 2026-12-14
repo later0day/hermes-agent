@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError
+from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError, WorkerReceiptTimeout
 
 
 def test_outbox_freezes_failed_payload_and_reopens_exclusively(tmp_path):
@@ -58,7 +58,7 @@ def test_lost_receipt_reply_replays_against_real_owner_once(tmp_path):
             calls.append(params)
             result = db.worker_executions.persist_operation(**params)
             if len(calls) == 1:
-                raise TimeoutError('worker_receipt_timeout')
+                raise WorkerReceiptTimeout('worker_receipt_timeout')
             return result
 
         store = RuntimeSessionStore(owner, scope, tmp_path / 'outbox')

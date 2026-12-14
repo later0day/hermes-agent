@@ -33,7 +33,10 @@ def _make_stub_agent():
         session_id="sess-1",
         _current_turn_id="turn-1",
         _current_api_request_id="req-1",
-        _tool_guardrails=SimpleNamespace(before_call=lambda *_a, **_kw: guardrail_decision),
+        _tool_guardrails=SimpleNamespace(
+            before_call=lambda *_a, **_kw: guardrail_decision,
+            replay_successful_read=lambda *_a, **_kw: None,
+        ),
         _checkpoint_mgr=SimpleNamespace(enabled=False),
         tool_progress_callback=None,
         tool_start_callback=None,

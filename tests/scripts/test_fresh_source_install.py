@@ -80,8 +80,7 @@ def test_current_installer_publishes_real_dependencies_and_warm_path(tmp_path, s
                  "safe_worker_policy.py", "secret_scope.py", "deadline.py"):
         shutil.copy2(ROOT / "agent" / name, source / "agent" / name)
     (source / "tools").mkdir()
-    for name in ("__init__.py", "mcp_tool_common.py"):
-        shutil.copy2(ROOT / "tools" / name, source / "tools" / name)
+    shutil.copy2(ROOT / "tools/__init__.py", source / "tools/__init__.py")
     (source / "locales").mkdir()
     shutil.copy2(ROOT / "locales/en.yaml", source / "locales/en.yaml")
     wheels = source / "wheels"

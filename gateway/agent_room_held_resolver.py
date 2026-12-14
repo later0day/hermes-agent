@@ -119,7 +119,10 @@ class AgentRoomHeldResolver:
         try:
             return int(self._room_version_provider(room_id) or 0)
         except Exception as exc:
-            logger.debug("held resolver: room_version_provider failed: %s", exc)
+            logger.debug(
+                "held resolver: room version provider failed (%s); using version 0",
+                type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
             return 0
 
     def _auto_path(self, held: HeldReply) -> str:
@@ -153,7 +156,8 @@ class AgentRoomHeldResolver:
         Delivery failures leave the row HELD (returns delivered=False,
         resolved=False) so a later drain can retry — a transport that is
         still down must never consume the held artifact."""
-        if held.id is None:
+        held_id = held.id
+        if held_id is None:
             return ResolveOutcome(
                 held_id=-1, path="(none)", delivered=False, resolved=False,
                 error="held reply has no id",
@@ -170,113 +174,123 @@ class AgentRoomHeldResolver:
         #     the hold exists to prevent (the counting-game case). Without
         #     rerun we cannot produce a fresh reply, so the honest, logged,
         #     accountable resolution is Stay-silent, NOT Send-as-is.
-        if chosen == RESOLUTION_REVISE and self._rerun_member is None:
+        rerun_member = self._rerun_member
+        if chosen == RESOLUTION_REVISE and rerun_member is None:
             if held.held_reason == HELD_REASON_ROOM_MOVED:
                 logger.info(
                     "held %d: room moved + no rerun_member wired; the reply is "
                     "provably stale → stay-silent (conscious discard, not "
-                    "a stale send)", held.id,
+                    "a stale send)", held_id,
                 )
                 chosen = RESOLUTION_STAY_SILENT
             else:
                 logger.info(
                     "held %d: Revise requested but no rerun_member wired; "
-                    "degrading to Send-as-is", held.id,
+                    "degrading to Send-as-is", held_id,
                 )
                 chosen = RESOLUTION_SEND_AS_IS
 
         if chosen == RESOLUTION_STAY_SILENT:
-            resolved = self._held_store.resolve(held.id, RESOLUTION_STAY_SILENT)
-            logger.info("held %d: stay-silent (conscious discard)", held.id)
+            resolved = self._held_store.resolve(held_id, RESOLUTION_STAY_SILENT)
+            logger.info("held %d: stay-silent (conscious discard)", held_id)
             return ResolveOutcome(
-                held_id=held.id, path=RESOLUTION_STAY_SILENT,
+                held_id=held_id, path=RESOLUTION_STAY_SILENT,
                 delivered=False, resolved=resolved,
             )
 
         if chosen == RESOLUTION_REVISE:
-            return await self._do_revise(held)
+            assert rerun_member is not None
+            return await self._do_revise(held, held_id, rerun_member)
 
         # Send-as-is / Send-anyway both deliver the stored payload verbatim.
-        return await self._do_send(held, chosen)
+        return await self._do_send(held, held_id, chosen)
 
-    async def _do_send(self, held: HeldReply, path: str) -> ResolveOutcome:
+    async def _do_send(self, held: HeldReply, held_id: int, path: str) -> ResolveOutcome:
         chat_id = held.chat_id or ""
         if not chat_id:
             logger.warning(
-                "held %d: cannot %s — no chat_id on record", held.id, path,
+                "held %d: cannot %s — no chat_id on record", held_id, path,
             )
             return ResolveOutcome(
-                held_id=held.id, path=path, delivered=False, resolved=False,
+                held_id=held_id, path=path, delivered=False, resolved=False,
                 error="no chat_id",
             )
         try:
             ok = bool(await self._deliver(chat_id, held.payload))
         except Exception as exc:
-            logger.warning("held %d: delivery raised: %s", held.id, exc)
+            logger.warning(
+                "held resolver: delivery failed (%s); leaving reply held", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
             return ResolveOutcome(
-                held_id=held.id, path=path, delivered=False, resolved=False,
+                held_id=held_id, path=path, delivered=False, resolved=False,
                 error=str(exc),
             )
         if not ok:
             logger.info(
-                "held %d: transport still down; leaving held for retry", held.id,
+                "held %d: transport still down; leaving held for retry", held_id,
             )
             return ResolveOutcome(
-                held_id=held.id, path=path, delivered=False, resolved=False,
+                held_id=held_id, path=path, delivered=False, resolved=False,
                 error="delivery failed",
             )
-        resolved = self._held_store.resolve(held.id, path)
-        logger.info("held %d: delivered via %s", held.id, path)
+        resolved = self._held_store.resolve(held_id, path)
+        logger.info("held %d: delivered via %s", held_id, path)
         return ResolveOutcome(
-            held_id=held.id, path=path, delivered=True, resolved=resolved,
+            held_id=held_id, path=path, delivered=True, resolved=resolved,
         )
 
-    async def _do_revise(self, held: HeldReply) -> ResolveOutcome:
+    async def _do_revise(
+        self, held: HeldReply, held_id: int, rerun_member: RerunMember,
+    ) -> ResolveOutcome:
         try:
-            fresh = await self._rerun_member(held)  # type: ignore[misc]
+            fresh = await rerun_member(held)
         except Exception as exc:
             logger.warning(
-                "held %d: revise rerun raised (%s); falling back to Send-as-is",
-                held.id, exc,
+                "held resolver: revise rerun failed (%s); falling back to send-as-is",
+                type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
             )
-            return await self._do_send(held, RESOLUTION_SEND_AS_IS)
+            return await self._do_send(held, held_id, RESOLUTION_SEND_AS_IS)
 
         fresh = (fresh or "").strip()
         if not fresh:
             # The re-run chose to say nothing → the room moved on and the
             # member now has nothing to add. That is a legitimate stay-silent.
-            resolved = self._held_store.resolve(held.id, RESOLUTION_STAY_SILENT)
+            resolved = self._held_store.resolve(held_id, RESOLUTION_STAY_SILENT)
             logger.info(
-                "held %d: revise produced empty reply → stay-silent", held.id,
+                "held %d: revise produced empty reply → stay-silent", held_id,
             )
             return ResolveOutcome(
-                held_id=held.id, path=RESOLUTION_STAY_SILENT,
+                held_id=held_id, path=RESOLUTION_STAY_SILENT,
                 delivered=False, resolved=resolved,
             )
 
         chat_id = held.chat_id or ""
         if not chat_id:
             return ResolveOutcome(
-                held_id=held.id, path=RESOLUTION_REVISE,
+                held_id=held_id, path=RESOLUTION_REVISE,
                 delivered=False, resolved=False, error="no chat_id",
             )
         try:
             ok = bool(await self._deliver(chat_id, fresh))
         except Exception as exc:
-            logger.warning("held %d: revise delivery raised: %s", held.id, exc)
+            logger.warning(
+                "held resolver: revised delivery failed (%s); leaving reply held", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
             return ResolveOutcome(
-                held_id=held.id, path=RESOLUTION_REVISE,
+                held_id=held_id, path=RESOLUTION_REVISE,
                 delivered=False, resolved=False, error=str(exc),
             )
         if not ok:
             return ResolveOutcome(
-                held_id=held.id, path=RESOLUTION_REVISE,
+                held_id=held_id, path=RESOLUTION_REVISE,
                 delivered=False, resolved=False, error="delivery failed",
             )
-        resolved = self._held_store.resolve(held.id, RESOLUTION_REVISE)
-        logger.info("held %d: revised + delivered", held.id)
+        resolved = self._held_store.resolve(held_id, RESOLUTION_REVISE)
+        logger.info("held %d: revised + delivered", held_id)
         return ResolveOutcome(
-            held_id=held.id, path=RESOLUTION_REVISE,
+            held_id=held_id, path=RESOLUTION_REVISE,
             delivered=True, resolved=resolved,
         )
 
@@ -298,7 +312,8 @@ class AgentRoomHeldResolver:
                 outcomes.append(await self.resolve_one(held, path=path))
             except Exception as exc:
                 logger.warning(
-                    "held %s: resolve_one crashed: %s", held.id, exc,
+                    "held resolver: row resolution failed (%s); continuing drain", type(exc).__name__,
+                    exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
                 )
                 outcomes.append(ResolveOutcome(
                     held_id=held.id or -1, path="(error)",

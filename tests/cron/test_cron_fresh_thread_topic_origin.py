@@ -41,6 +41,37 @@ def _deliver(extra, *, origin_thread="100", deliver="origin"):
     return adapter.create_handoff_thread.await_count, sent_threads
 
 
+@pytest.mark.parametrize("origin, thread, expected", [
+    ({"platform": "telegram", "chat_id": "123", "thread_id": 100}, "100", True),
+    ({"platform": "telegram", "chat_id": "123", "thread_id": "100"}, 101, False),
+    ({"platform": "telegram", "chat_id": "123"}, None, False),
+    ({"platform": "API_SERVER", "chat_id": "123", "thread_id": 100}, 100, False),
+    ("legacy-provenance", 100, False),
+])
+def test_origin_thread_identity_and_profile_candidates(origin, thread, expected):
+    from cron.scheduler_delivery import _origin_thread_is
+    from cron.scheduler_delivery_origin import _job_profile_candidates
+
+    job = {"origin": origin, "run_profile": "run-owner", "profile": "fallback-owner"}
+    if isinstance(origin, dict):
+        origin["profile_name"] = "origin-owner"
+    assert _origin_thread_is(job, thread) is expected
+    candidates = _job_profile_candidates(job)
+    valid_origin = isinstance(origin, dict) and origin["platform"] == "telegram"
+    assert candidates == (["origin-owner"] if valid_origin else []) + ["run-owner", "fallback-owner"]
+
+
+def test_non_push_origin_falls_back_to_home_channel(monkeypatch):
+    from cron.scheduler_delivery import _resolve_delivery_target
+
+    monkeypatch.setenv("TELEGRAM_HOME_CHANNEL", "home-chat")
+    job = {"deliver": "origin", "origin": {"platform": "API_SERVER", "chat_id": "old-api-chat"}}
+    target = _resolve_delivery_target(job)
+    assert target["platform"] == "telegram"
+    assert target["chat_id"] == "home-chat"
+    assert target["_resolved_from"] == "origin_fallback"
+
+
 def test_opt_in_opens_a_fresh_thread_for_a_topic_born_job():
     created, sent = _deliver({"cron_fresh_thread_per_run": True})
     assert created == 1

@@ -44,8 +44,13 @@ async def test_discord_command_past_the_chunk_cap_gets_a_deny_only_card(pending,
     command it would post is clipped: the card must not keep Allow Once."""
     from plugins.platforms.discord.adapter import ExecApprovalView
 
-    removed = []  # the test double for discord.ui.View has no remove_item; record what the view drops
-    monkeypatch.setattr(ExecApprovalView, "remove_item", lambda self, item: removed.append(item.__name__),
+    removed = []
+
+    def record_removed(item):
+        callback = getattr(item, "callback", item)
+        removed.append(getattr(callback, "callback", callback).__name__)
+
+    monkeypatch.setattr(ExecApprovalView, "remove_item", lambda self, item: record_removed(item),
                         raising=False)
     adapter, sent = _discord_adapter()
     command = "echo " + "A" * 20000 + " && rm -rf /tmp/example"

@@ -176,6 +176,7 @@ def test_status_judges_the_units_account_by_effective_identity(service_account, 
     user = unit_user()
     unit.write_text(unit.read_text().replace(f"User={SERVICE_USER}\n", f"User={user}\n" if user else ""))
     service_account.manager.user = manager_user
+    _owned_by_another_uid(monkeypatch, when=user is None)
     monkeypatch.setenv("HERMES_HOME", str(service_account.caller_home))
     calls = []
     monkeypatch.setattr("hermes_cli.gateway_migrate.duplicate_credential_findings", lambda: calls.append(1) or [])
@@ -192,6 +193,7 @@ def test_reinstall_of_a_unit_naming_no_account_keeps_judging_by_the_callers_home
     unit = gw.get_systemd_unit_path(system=True)
     unit.write_text(unit.read_text().replace(f"User={SERVICE_USER}\n", ""))
     monkeypatch.delenv("HERMES_HOME")  # sudo strips it; the unit's home is adopted more than once
+    _owned_by_another_uid(monkeypatch)
     before = service_account.snapshot()
 
     _cli("install", "--system", "--no-start-now")
@@ -256,6 +258,7 @@ def test_restart_all_on_a_unit_naming_no_account_judges_by_the_callers_home(serv
     real_loader = gw.load_gateway_config
     monkeypatch.setattr(gw, "load_gateway_config",
                         lambda **k: loads.append(hermes_constants.get_hermes_home()) or real_loader(**k))
+    _owned_by_another_uid(monkeypatch)
     before = service_account.snapshot()
 
     _cli("restart", "--all", "--system", "--yes")
@@ -583,10 +586,10 @@ def test_restart_left_pending_names_the_services_cron_job_without_touching_the_c
     assert not (service_account.target_home / "cron").exists()
 
 
-def _owned_by_another_uid(monkeypatch) -> None:
+def _owned_by_another_uid(monkeypatch, *, when=True) -> None:
     """This process runs as a uid other than the one owning the scratch homes (root's view of them)."""
     real = os.geteuid()
-    monkeypatch.setattr(os, "geteuid", lambda: real + 1)
+    monkeypatch.setattr(os, "geteuid", lambda: real + 1 if when else real)
 
 
 @pytest.mark.parametrize("verb,confirm", [("restart", False), ("restart", True), ("stop", False)],

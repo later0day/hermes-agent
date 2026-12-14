@@ -16,11 +16,7 @@ sys.path.insert(0, "/opt/hermes-agent")
 
 from openai import AsyncOpenAI
 
-BASE_URL = os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-API_KEY = os.environ["DASHSCOPE_API_KEY"]
 MODEL = "qwen3.7-max"
-
-client = AsyncOpenAI(base_url=BASE_URL, api_key=API_KEY)
 
 MEMBERS = [
     ("frontend", "负责前端页面开发、UI实现、交互调试。"),
@@ -37,15 +33,19 @@ CASES = [
 
 
 async def _call(messages, **kw):
-    for attempt in range(3):
-        try:
-            return await client.chat.completions.create(
-                model=MODEL, messages=messages, timeout=60, **kw
-            )
-        except Exception:
-            if attempt == 2:
-                raise
-            await asyncio.sleep(2)
+    async with AsyncOpenAI(
+        base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        api_key=os.environ["DASHSCOPE_API_KEY"],
+    ) as client:
+        for attempt in range(3):
+            try:
+                return await client.chat.completions.create(
+                    model=MODEL, messages=messages, timeout=60, **kw
+                )
+            except Exception:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(2)
 
 
 def build_system_A() -> str:

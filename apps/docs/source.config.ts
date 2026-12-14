@@ -8,7 +8,7 @@ import type { Pluggable } from 'unified';
 import { z } from 'zod';
 import { readDocumentMetadata } from './src/lib/content.mjs';
 import { remarkAdmonitionLabels } from './src/remark/admonition-labels.mjs';
-import { remarkCodeLanguages, remarkDocumentLinks } from './src/remark/docs.mjs';
+import { rehypeDocumentAssets, remarkCodeLanguages, remarkDocumentLinks } from './src/remark/docs.mjs';
 import { remarkPreserveDirectives } from './src/remark/preserve-directives.mjs';
 import { rehypeFenceMeta } from './src/rehype/fence-meta.mjs';
 
@@ -76,7 +76,7 @@ export default defineConfig({
     remarkImageOptions: false,
     remarkRehypeOptions: { allowDangerousHtml: true },
     remarkPlugins: remarkChain,
-    rehypePlugins: (plugins) => [rehypeFenceMeta, [rehypeRaw, { passThrough: ['mdxjsEsm', 'mdxFlowExpression', 'mdxTextExpression', 'mdxJsxFlowElement', 'mdxJsxTextElement'] }], ...plugins],
+    rehypePlugins: (plugins) => [rehypeFenceMeta, [rehypeRaw, { passThrough: ['mdxjsEsm', 'mdxFlowExpression', 'mdxTextExpression', 'mdxJsxFlowElement', 'mdxJsxTextElement'] }], rehypeDocumentAssets, ...plugins],
     rehypeCodeOptions: { themes: { light: 'github-light', dark: 'github-dark' }, fallbackLanguage: 'text' },
   },
 });

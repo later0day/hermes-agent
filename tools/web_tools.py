@@ -9,6 +9,7 @@ caching, keyless rescue, and the truncate-and-store result pipeline.
 Debug: ``WEB_TOOLS_DEBUG=true`` writes ``logs/web_tools_debug_<UUID>.json``.
 """
 
+import importlib
 import json
 import logging
 import os
@@ -16,6 +17,9 @@ from typing import Any, List, Optional, overload
 # Per-vendor client cache slots; plugins read/write these via tools.web_tools (tests reset them to None).
 _firecrawl_client = _firecrawl_client_config = _parallel_client = _async_parallel_client = _exa_client = None
 
+from agent import web_search_provider, web_search_registry
+import hermes_constants
+from hermes_cli import plugins as plugin_runtime
 from plugins.web.firecrawl.provider import _is_tool_gateway_ready, check_firecrawl_api_key
 from tools.debug_helpers import DebugSession
 from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_selection, selection_exists
@@ -276,25 +280,19 @@ def _register_bundled_web_providers_directly() -> None:
     provider registration here, while normal discovery retains lifecycle and teardown ownership.
     """
     try:
-        from hermes_cli.plugins import _get_disabled_plugins, get_bundled_plugins_dir
-        web_dir = get_bundled_plugins_dir() / "web"
+        web_dir = plugin_runtime.get_bundled_plugins_dir() / "web"
         if not web_dir.is_dir():
             return
-        disabled = _get_disabled_plugins()
+        disabled = plugin_runtime._get_disabled_plugins()
     except ImportError as exc:
         logger.debug("Bundled web provider fallback unavailable: %s", exc)
         return
 
-    import importlib
-    from agent.web_search_provider import WebSearchProvider
-    from agent.web_search_registry import register_provider
-    from hermes_constants import hermes_home_key
-
     class _DirectRegistrationCtx:
         def register_web_search_provider(self, provider) -> None:
-            if isinstance(provider, WebSearchProvider):
+            if isinstance(provider, web_search_provider.WebSearchProvider):
                 # Never publish one profile's recovery registrations process-globally.
-                register_provider(provider, scope=hermes_home_key())
+                web_search_registry.register_provider(provider, scope=hermes_constants.hermes_home_key())
 
     ctx = _DirectRegistrationCtx()
     for child in sorted(web_dir.iterdir()):

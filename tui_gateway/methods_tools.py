@@ -9,6 +9,7 @@ import contextlib
 import sys
 from pathlib import Path
 
+from .agent_factory import _room_decider_toolset_filter
 from .method_ctx import HandlerRegistry, bind_module
 
 _registry = HandlerRegistry()

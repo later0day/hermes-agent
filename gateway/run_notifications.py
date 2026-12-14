@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import contextvars
 import dataclasses
-import json
 import logging
 import time
 from pathlib import Path
@@ -25,25 +24,14 @@ from gateway.platforms.base import BasePlatformAdapter, _mark_notify_metadata
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.session import SessionEntry, SessionSource, SessionStore
 from gateway.run_profile_home import completion_event_scope_or_refuse
-from gateway.run_shutdown import _delivery_target_key, _log_suppressed, _notice_target_key, _send_error, _send_failed
+from gateway.run_shutdown import _delivery_target_key, _log_suppressed, _send_error, _send_failed
 from gateway.run_notifications_update import GatewayUpdateNotificationsMixin
 from gateway.run_notifications_ownership import GatewayNotificationOwnershipMixin, _local_completion_card
-from gateway.run_notifications_restart import GatewayRestartNoticeMixin
+from gateway.run_notifications_restart import GatewayRestartNoticeMixin, _served_notice_target_key
 from gateway import run_notifications_ledger as _ledger
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
-
-
-def _served_notice_target_key(profile: Optional[str], platform_value: str, chat_id, thread_id) -> tuple:
-    """Notice-dedupe key for one SERVED profile's home channel.
-
-    A secondary uses the ``<profile>:<platform>`` key convention the runtime status already
-    stamps in ``gateway_state.json``; the launch profile keeps the bare platform value so a
-    marker written before this change still matches its delivered targets.
-    """
-    return _notice_target_key(
-        platform_value if profile is None else f"{profile}:{platform_value}", chat_id, thread_id)
 
 
 def _safe_delivery_transport(platform, config, adapters, *, profile: Optional[str] = None):
@@ -497,48 +485,6 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
         except Exception as exc:
             logger.warning(failure_fmt, platform.value, home.chat_id, exc)
             return False
-
-    _planned_restart_notice_lock: Optional[asyncio.Lock] = None
-
-    async def _replay_pending_planned_restart_notification(self) -> None:
-        """Send the planned-restart online notice to every home channel still owed one; clear
-        ``.restart_pending.json`` only once all of them were reached.
-
-        Runs from the boot pass and again from ``_install_reconnected_adapter``, so a home whose
-        platform was down at boot gets its notice when the platform comes back (#112109). Delivered
-        targets are recorded in the marker so neither a later replay nor the next process (if this
-        one restarts first) notifies a home twice. The lock serializes a boot pass that outlived the
-        restore gate against a concurrent reconnect replay.
-        """
-        from gateway.run import _planned_restart_notification_path
-        from utils import atomic_json_write
-
-        self._note_restart_notice_boot()
-        if self._planned_restart_notice_lock is None:
-            self._planned_restart_notice_lock = asyncio.Lock()
-        async with self._planned_restart_notice_lock:
-            path = _planned_restart_notification_path()
-            if not path.exists():
-                return
-            try:
-                data = json.loads(path.read_text(encoding="utf-8-sig"))
-                delivered = {tuple(target) for target in data.get("delivered_targets", [])}
-                # Owed targets come from config, not live transports: a removed home or an opt-out
-                # (gateway_restart_notification=false) must not keep the marker alive forever.
-                owed = {
-                    _served_notice_target_key(
-                        profile, platform.value, cfg.home_channel.chat_id, cfg.home_channel.thread_id)
-                    for profile, platform, cfg in self._served_home_channel_configs()
-                    if cfg.home_channel and cfg.home_channel.chat_id and cfg.gateway_restart_notification
-                }
-                delivered |= await self._send_home_channel_startup_notifications(skip_targets=delivered)
-                if owed <= delivered:
-                    path.unlink(missing_ok=True)
-                    return
-                data["delivered_targets"] = [list(target) for target in delivered]
-                atomic_json_write(path, data, indent=None)
-            except Exception:
-                logger.warning("Planned-restart notification remains pending", exc_info=True)
 
     async def _send_home_channel_startup_notifications(
         self, *, skip_targets: Optional[set[tuple[str, str, Optional[str]]]] = None

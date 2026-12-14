@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Pure dashboard compilation; icon/dependency preparation belongs to callers.
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -114,8 +115,54 @@ function typecheck(ts, root, scratch) {
   }
 }
 
+function runCommand(command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      env: {
+        ...process.env,
+        HERMES_DOCS_BASE_PATH: '/documentation',
+        NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation',
+      },
+      stdio: 'inherit',
+      shell: process.platform === 'win32' && command === 'npm.cmd',
+    })
+    child.once('error', reject)
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(`${path.basename(command)} failed (${signal ?? `exit ${code}`})`))
+    })
+  })
+}
+
+function runNode(script, args, cwd) {
+  return runCommand(process.execPath, [script, ...args], cwd)
+}
+
+async function prepareDocumentation(source) {
+  const root = path.join(source, 'apps/docs')
+  await runCommand(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci'], root)
+  const manifest = path.join(root, 'node_modules/next/package.json')
+  if (!existsSync(manifest)) throw new Error(`Docs npm ci did not prepare ${manifest}`)
+  const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
+  const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.next
+  if (!bin) throw new Error(`Next package ${manifest} has no next binary`)
+  const next = path.resolve(path.dirname(manifest), bin)
+  // Prebuild refreshes checked-in catalogs; hash them afterwards, not as concurrent source edits.
+  await runNode(path.join(root, 'scripts/prebuild.mjs'), [], root)
+  return { root, next }
+}
+
+async function exportDocumentation(docs, product) {
+  await runNode(docs.next, ['build'], docs.root)
+  await runNode(path.join(docs.root, 'scripts/postbuild.mjs'), [], docs.root)
+  const output = path.join(docs.root, 'out')
+  if (!existsSync(path.join(output, 'index.html'))) throw new Error('Docs build did not produce index.html')
+  cpSync(output, path.join(product, 'documentation'), { recursive: true })
+}
+
 export async function buildWeb(options) {
-  const { source, out } = productOutput(options.source, options.out, ['web', 'apps/shared', 'node_modules'])
+  const { source, out } = productOutput(options.source, options.out, ['web', 'apps/docs', 'apps/shared', 'node_modules'])
   if (!options.icons) throw new Error('Prepared icons are required (--icons)')
   const publicIcons = path.resolve(options.icons, 'web/public')
   const favicon = path.join(publicIcons, 'favicon.ico')
@@ -123,6 +170,7 @@ export async function buildWeb(options) {
   // Icon inputs can be outside source but are still read-only build inputs.
   productOutput(options.icons, out, ['web/public'])
   const root = path.join(source, 'web')
+  const docs = await prepareDocumentation(source)
   const inputs = buildInputs(source, 'web', { icons: publicIcons })
   const tsModule = await import(pathToFileURL(workspaceTool(source, 'web', 'typescript')).href)
   const { build } = await import(pathToFileURL(workspaceTool(source, 'web', 'vite')).href)
@@ -142,6 +190,7 @@ export async function buildWeb(options) {
       build: { outDir: product, emptyOutDir: true }
     })
     if (!existsSync(path.join(product, 'index.html'))) throw new Error('Web build did not produce index.html')
+    await exportDocumentation(docs, product)
     recordProduct({ source, product: 'web', out: product, inputs })
   }, { source })
   return { out, index: path.join(out, 'index.html') }

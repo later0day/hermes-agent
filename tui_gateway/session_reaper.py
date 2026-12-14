@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
+import logging
 import queue
 import secrets
 import threading
@@ -18,6 +19,9 @@ from typing import Any, Callable
 from tui_gateway._env import env_float
 
 from .method_ctx import bind_module
+from .session_lifecycle import _close_session_by_id
+
+logger = logging.getLogger(__name__)
 
 
 # ── Flush-on-kill + periodic incremental flush ───────────────────────────
@@ -276,6 +280,8 @@ def _session_is_evictable(sid: str, session: dict, now: float) -> bool:
 
 
 def _reap_idle_sessions() -> None:
+    from tui_gateway.server import _sessions
+
     now = time.time()
     try:  # piggyback the incremental flush on the reaper tick — no new timer subsystem
         _flush_dirty_sessions()

@@ -3949,24 +3949,7 @@ Write only the summary body. Do not include any preamble or prefix."""
     @classmethod
     def _is_blank_user_turn(cls, message: Any) -> bool:
         """Return whether *message* is an empty, non-summary user-role echo."""
-        if not isinstance(message, dict) or message.get("role") != "user":
-            return False
-        if cls._is_context_summary_message(message):
-            return False
-        content = message.get("content")
-        if content is None or (isinstance(content, str) and not content.strip()):
-            return True
-        if not isinstance(content, list):
-            return False
-
-        def _blank_part(part: Any) -> bool:
-            if isinstance(part, str):
-                return not part.strip()
-            if is_typed_content_part(part, {"text", "input_text"}):
-                return isinstance(part.get("text"), str) and not part["text"].strip()
-            return False
-
-        return all(map(_blank_part, content))
+        return _turns._is_blank_user_turn(message)
 
     @classmethod
     def _is_actionable_user_turn(cls, message: Any) -> bool:

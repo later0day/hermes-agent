@@ -164,7 +164,6 @@ export const ZH_CONFIG_SEGMENTS: Record<string, string> = {
   warn_after: "警告阈值",
   web: "Web",
   website_blocklist: "网站黑名单",
-  wecom: "企业微信",
   x_search: "X 搜索",
   xai: "xAI",
 };

@@ -51,8 +51,17 @@ def _source_dirs() -> set[str]:
     return {
         p.name
         for p in REPO_ROOT.iterdir()
-        if p.is_dir() and (p / "__init__.py").exists()
+        if p.is_dir() and any(p.glob("*.py"))
     }
+
+
+def test_source_directories_include_namespace_packages(tmp_path, monkeypatch):
+    namespace = tmp_path / "namespace"
+    namespace.mkdir()
+    (namespace / "module.py").write_text("", encoding="utf-8")
+    (tmp_path / "assets").mkdir()
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    assert _source_dirs() == {"namespace"}
 
 
 def test_every_test_directory_mirrors_a_source_directory_or_is_declared():

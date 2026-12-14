@@ -26,10 +26,11 @@ import { cn, themedBody } from "@/lib/utils";
 import {
   buildMcpServerCreate,
   type McpTransport,
+  type McpServerDraft,
 } from "@/lib/mcp-server-create";
 import { completeMcpDashboardOAuth } from "@/lib/mcp-dashboard-oauth";
 import { errorMessage } from "@/lib/api-error";
-import { useI18n } from "@/i18n";
+import { useI18n, type Translations } from "@/i18n";
 import { localeSection } from "@/i18n/section";
 
 function isHttpUrl(value: string): boolean {
@@ -45,6 +46,229 @@ const TRANSPORT_TONE: Record<string, "success" | "warning" | "secondary"> = {
   stdio: "warning",
   unknown: "secondary",
 };
+
+interface McpCreateFieldsProps extends McpServerDraft {
+  s: NonNullable<Translations["mcpPage"]>;
+  creating: boolean;
+  setName: (value: string) => void;
+  setTransport: (value: McpTransport) => void;
+  setUrl: (value: string) => void;
+  setHttpAuth: (value: McpHttpAuth) => void;
+  setBearerToken: (value: string) => void;
+  setCommand: (value: string) => void;
+  setArgs: (value: string) => void;
+  setEnv: (value: string) => void;
+  handleCreate: () => void;
+}
+
+function McpCreateFields({
+  s, name, transport, url, httpAuth, bearerToken, command, args, env, creating,
+  setName, setTransport, setUrl, setHttpAuth, setBearerToken, setCommand, setArgs, setEnv, handleCreate,
+}: McpCreateFieldsProps) {
+  return (
+    <div className="p-5 grid gap-4">
+      <div className="grid gap-2">
+        <Label htmlFor="mcp-name">{s.nameLabel}</Label>
+        <Input
+          id="mcp-name"
+          autoFocus
+          placeholder="my-server"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+
+      <div className="grid gap-2">
+        <Label htmlFor="mcp-transport">{s.transportLabel}</Label>
+        <Select
+          id="mcp-transport"
+          value={transport}
+          onValueChange={(value) => {
+            const nextTransport = value as McpTransport;
+            setTransport(nextTransport);
+            if (nextTransport === "stdio") setBearerToken("");
+          }}
+        >
+          <SelectOption value="http">HTTP/SSE</SelectOption>
+          <SelectOption value="stdio">stdio</SelectOption>
+        </Select>
+      </div>
+
+      {transport === "http" ? (
+        <>
+          <div className="grid gap-2">
+            <Label htmlFor="mcp-url">URL</Label>
+            <Input
+              id="mcp-url"
+              placeholder="https://example.com/mcp"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="mcp-auth">{s.authLabel}</Label>
+            <Select
+              id="mcp-auth"
+              value={httpAuth}
+              onValueChange={(value) => {
+                const nextAuth = value as McpHttpAuth;
+                setHttpAuth(nextAuth);
+                if (nextAuth !== "header") setBearerToken("");
+              }}
+            >
+              <SelectOption value="none">{s.authNone}</SelectOption>
+              <SelectOption value="header">{s.authBearer}</SelectOption>
+              <SelectOption value="oauth">OAuth</SelectOption>
+            </Select>
+          </div>
+          {httpAuth === "header" && (
+            <div className="grid gap-2">
+              <Label htmlFor="mcp-bearer-token">{s.authBearer}</Label>
+              <Input
+                id="mcp-bearer-token"
+                type="password"
+                autoComplete="new-password"
+                placeholder={s.bearerPlaceholder}
+                value={bearerToken}
+                onChange={(e) => setBearerToken(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                {s.bearerHint}
+              </p>
+            </div>
+          )}
+          {httpAuth === "oauth" && (
+            <p className="text-xs text-muted-foreground">
+              {s.oauthHint}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="grid gap-2">
+            <Label htmlFor="mcp-command">{s.commandLabel}</Label>
+            <Input
+              id="mcp-command"
+              placeholder="npx"
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="mcp-args">{s.argsLabel}</Label>
+            <Input
+              id="mcp-args"
+              placeholder="-y @modelcontextprotocol/server-foo"
+              value={args}
+              onChange={(e) => setArgs(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="mcp-env">
+              {s.envLabel}
+            </Label>
+            <textarea
+              id="mcp-env"
+              className="flex min-h-[80px] w-full border border-border bg-background/40 px-3 py-2 text-sm font-courier shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/30 focus-visible:border-foreground/25"
+              placeholder={"API_KEY=secret\nDEBUG=1"}
+              value={env}
+              onChange={(e) => setEnv(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+
+      <div className="flex justify-end">
+        <Button
+          className="uppercase"
+          size="sm"
+          onClick={handleCreate}
+          disabled={creating}
+          prefix={creating ? <Spinner /> : undefined}
+        >
+          {creating ? s.adding : s.add}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+interface McpCatalogDetailsProps {
+  entry: McpCatalogEntry;
+  s: NonNullable<Translations["mcpPage"]>;
+}
+
+function McpCatalogDetails({ entry, s }: McpCatalogDetailsProps) {
+  return (
+    <>
+      {/* Connection detail: what the agent actually talks to. */}
+      {entry.transport === "http" && entry.url && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          <span className="font-medium">{s.endpoint}</span>{" "}
+          <code className="font-mono">{entry.url}</code>
+        </p>
+      )}
+      {entry.transport === "stdio" && entry.command && (
+        <p className="mt-1 text-xs text-muted-foreground break-all">
+          <span className="font-medium">{s.runs}</span>{" "}
+          <code className="font-mono">
+            {[entry.command, ...entry.args].join(" ")}
+          </code>
+        </p>
+      )}
+      {/* Git bootstrap — surfaced so users see what gets cloned/run
+          before they install (matches the docs trust model). */}
+      {entry.install_url && (
+        <p className="mt-1 text-xs text-muted-foreground break-all">
+          <span className="font-medium">{s.installsFrom}</span>{" "}
+          {isHttpUrl(entry.install_url) ? (
+            <a
+              href={entry.install_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline underline-offset-2 hover:opacity-80"
+            >
+              {entry.install_url}
+            </a>
+          ) : (
+            <code className="font-mono">{entry.install_url}</code>
+          )}
+          {entry.install_ref && <span> @ {entry.install_ref}</span>}
+        </p>
+      )}
+      {entry.bootstrap.length > 0 && (
+        <details className="mt-1 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none">
+            {s.bootstrapCommands.replace(
+              "{count}",
+              String(entry.bootstrap.length),
+            )}
+          </summary>
+          <ul className="mt-1 ml-3 list-disc space-y-0.5">
+            {entry.bootstrap.map((cmd, i) => (
+              <li
+                key={`${entry.name}-bs-${i}`}
+                className="break-all"
+              >
+                <code className="font-mono">{cmd}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {entry.post_install && (
+        <details className="mt-1 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none">
+            {s.setupNotes}
+          </summary>
+          <p className="mt-1 whitespace-pre-wrap">
+            {entry.post_install.trim()}
+          </p>
+        </details>
+      )}
+    </>
+  );
+}
 
 export default function McpPage() {
   const { t } = useI18n();
@@ -382,130 +606,13 @@ export default function McpPage() {
               </h2>
             </header>
 
-            <div className="p-5 grid gap-4">
-              <div className="grid gap-2">
-                <Label htmlFor="mcp-name">{s.nameLabel}</Label>
-                <Input
-                  id="mcp-name"
-                  autoFocus
-                  placeholder="my-server"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-
-              <div className="grid gap-2">
-                <Label htmlFor="mcp-transport">{s.transportLabel}</Label>
-                <Select
-                  id="mcp-transport"
-                  value={transport}
-                  onValueChange={(value) => {
-                    const nextTransport = value as McpTransport;
-                    setTransport(nextTransport);
-                    if (nextTransport === "stdio") setBearerToken("");
-                  }}
-                >
-                  <SelectOption value="http">HTTP/SSE</SelectOption>
-                  <SelectOption value="stdio">stdio</SelectOption>
-                </Select>
-              </div>
-
-              {transport === "http" ? (
-                <>
-                  <div className="grid gap-2">
-                    <Label htmlFor="mcp-url">URL</Label>
-                    <Input
-                      id="mcp-url"
-                      placeholder="https://example.com/mcp"
-                      value={url}
-                      onChange={(e) => setUrl(e.target.value)}
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="mcp-auth">{s.authLabel}</Label>
-                    <Select
-                      id="mcp-auth"
-                      value={httpAuth}
-                      onValueChange={(value) => {
-                        const nextAuth = value as McpHttpAuth;
-                        setHttpAuth(nextAuth);
-                        if (nextAuth !== "header") setBearerToken("");
-                      }}
-                    >
-                      <SelectOption value="none">{s.authNone}</SelectOption>
-                      <SelectOption value="header">{s.authBearer}</SelectOption>
-                      <SelectOption value="oauth">OAuth</SelectOption>
-                    </Select>
-                  </div>
-                  {httpAuth === "header" && (
-                    <div className="grid gap-2">
-                      <Label htmlFor="mcp-bearer-token">{s.authBearer}</Label>
-                      <Input
-                        id="mcp-bearer-token"
-                        type="password"
-                        autoComplete="new-password"
-                        placeholder={s.bearerPlaceholder}
-                        value={bearerToken}
-                        onChange={(e) => setBearerToken(e.target.value)}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {s.bearerHint}
-                      </p>
-                    </div>
-                  )}
-                  {httpAuth === "oauth" && (
-                    <p className="text-xs text-muted-foreground">
-                      {s.oauthHint}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="grid gap-2">
-                    <Label htmlFor="mcp-command">{s.commandLabel}</Label>
-                    <Input
-                      id="mcp-command"
-                      placeholder="npx"
-                      value={command}
-                      onChange={(e) => setCommand(e.target.value)}
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="mcp-args">{s.argsLabel}</Label>
-                    <Input
-                      id="mcp-args"
-                      placeholder="-y @modelcontextprotocol/server-foo"
-                      value={args}
-                      onChange={(e) => setArgs(e.target.value)}
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="mcp-env">
-                      {s.envLabel}
-                    </Label>
-                    <textarea
-                      id="mcp-env"
-                      className="flex min-h-[80px] w-full border border-border bg-background/40 px-3 py-2 text-sm font-courier shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/30 focus-visible:border-foreground/25"
-                      placeholder={"API_KEY=secret\nDEBUG=1"}
-                      value={env}
-                      onChange={(e) => setEnv(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="flex justify-end">
-                <Button
-                  className="uppercase"
-                  size="sm"
-                  onClick={handleCreate}
-                  disabled={creating}
-                  prefix={creating ? <Spinner /> : undefined}
-                >
-                  {creating ? s.adding : s.add}
-                </Button>
-              </div>
-            </div>
+            <McpCreateFields
+              s={s} name={name} transport={transport} url={url} httpAuth={httpAuth}
+              bearerToken={bearerToken} command={command} args={args} env={env} creating={creating}
+              setName={setName} setTransport={setTransport} setUrl={setUrl} setHttpAuth={setHttpAuth}
+              setBearerToken={setBearerToken} setCommand={setCommand} setArgs={setArgs} setEnv={setEnv}
+              handleCreate={handleCreate}
+            />
           </div>
         </div>
       )}
@@ -827,71 +934,7 @@ export default function McpPage() {
                       {entry.description}
                     </p>
                   )}
-                  {/* Connection detail: what the agent actually talks to. */}
-                  {entry.transport === "http" && entry.url && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      <span className="font-medium">{s.endpoint}</span>{" "}
-                      <code className="font-mono">{entry.url}</code>
-                    </p>
-                  )}
-                  {entry.transport === "stdio" && entry.command && (
-                    <p className="mt-1 text-xs text-muted-foreground break-all">
-                      <span className="font-medium">{s.runs}</span>{" "}
-                      <code className="font-mono">
-                        {[entry.command, ...entry.args].join(" ")}
-                      </code>
-                    </p>
-                  )}
-                  {/* Git bootstrap — surfaced so users see what gets cloned/run
-                      before they install (matches the docs trust model). */}
-                  {entry.install_url && (
-                    <p className="mt-1 text-xs text-muted-foreground break-all">
-                      <span className="font-medium">{s.installsFrom}</span>{" "}
-                      {isHttpUrl(entry.install_url) ? (
-                        <a
-                          href={entry.install_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-primary underline underline-offset-2 hover:opacity-80"
-                        >
-                          {entry.install_url}
-                        </a>
-                      ) : (
-                        <code className="font-mono">{entry.install_url}</code>
-                      )}
-                      {entry.install_ref && <span> @ {entry.install_ref}</span>}
-                    </p>
-                  )}
-                  {entry.bootstrap.length > 0 && (
-                    <details className="mt-1 text-xs text-muted-foreground">
-                      <summary className="cursor-pointer select-none">
-                        {s.bootstrapCommands.replace(
-                          "{count}",
-                          String(entry.bootstrap.length),
-                        )}
-                      </summary>
-                      <ul className="mt-1 ml-3 list-disc space-y-0.5">
-                        {entry.bootstrap.map((cmd, i) => (
-                          <li
-                            key={`${entry.name}-bs-${i}`}
-                            className="break-all"
-                          >
-                            <code className="font-mono">{cmd}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  {entry.post_install && (
-                    <details className="mt-1 text-xs text-muted-foreground">
-                      <summary className="cursor-pointer select-none">
-                        {s.setupNotes}
-                      </summary>
-                      <p className="mt-1 whitespace-pre-wrap">
-                        {entry.post_install.trim()}
-                      </p>
-                    </details>
-                  )}
+                  <McpCatalogDetails entry={entry} s={s} />
                   {entryDiags.map((d, i) => (
                     <p
                       key={`${entry.name}-diag-${i}`}

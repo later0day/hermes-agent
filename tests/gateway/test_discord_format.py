@@ -1,25 +1,13 @@
 """Discord format_message: tables converted to bullet groups."""
 
-import types
-import sys
+from tests.gateway.conftest import _ensure_discord_mock
 
 
 def _make_discord_adapter():
-    """Construct a DiscordAdapter with discord.py stubbed out."""
-    fake_discord = types.ModuleType("discord")
-    fake_discord.Intents = type("Intents", (), {"default": classmethod(lambda cls: cls())})
-    fake_discord.Message = object
-    fake_ext = types.ModuleType("discord.ext")
-    fake_commands = types.ModuleType("discord.ext.commands")
-    fake_ext.commands = fake_commands
-    fake_discord.ext = fake_ext
-    sys.modules.setdefault("discord", fake_discord)
-    sys.modules.setdefault("discord.ext", fake_ext)
-    sys.modules.setdefault("discord.ext.commands", fake_commands)
-
+    _ensure_discord_mock()
     from plugins.platforms.discord.adapter import DiscordAdapter
-    adapter = object.__new__(DiscordAdapter)
-    return adapter
+
+    return object.__new__(DiscordAdapter)
 
 
 class TestDiscordFormatMessage:

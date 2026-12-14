@@ -12,7 +12,9 @@ Covers:
 
 from __future__ import annotations
 
+import builtins
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -378,3 +380,61 @@ def test_plan_room_dedupes_collided_sanitized_names():
     assert len(names) == len(set(names))
     # All start with "member"
     assert all(n.startswith("member") for n in names)
+
+
+def test_planner_import_does_not_hide_initialization_failure(monkeypatch):
+    original_import = builtins.__import__
+
+    def broken_import(name, *args, **kwargs):
+        if name == "agent.auxiliary_client":
+            raise RuntimeError("initialization invariant")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", broken_import)
+    with pytest.raises(RuntimeError, match="initialization invariant"):
+        plan_room("compose a room", [])
+
+
+def test_planner_optional_import_still_returns_unavailable(monkeypatch):
+    original_import = builtins.__import__
+
+    def missing_import(name, *args, **kwargs):
+        if name == "agent.auxiliary_client":
+            raise ImportError("test-only optional dependency")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing_import)
+    result = plan_room("compose a room", [])
+    assert not result.is_actionable
+    assert result.rationale == "auxiliary client unavailable"
+
+
+def test_planner_response_does_not_hide_unrelated_failure():
+    class Response:
+        @property
+        def choices(self):
+            raise RuntimeError("response invariant")
+
+    with patch("agent.auxiliary_client.call_llm", return_value=Response()):
+        with pytest.raises(RuntimeError, match="response invariant"):
+            plan_room("compose a room", [])
+
+
+@pytest.mark.parametrize(
+    "response", [None, SimpleNamespace(choices=[]), SimpleNamespace(choices=None)]
+)
+def test_planner_malformed_response_still_falls_back(response):
+    with patch("agent.auxiliary_client.call_llm", return_value=response):
+        result = plan_room("compose a room", [])
+    assert not result.is_actionable
+    assert result.rationale == "LLM output was not valid JSON"
+
+
+def test_planner_provider_failure_remains_isolated():
+    with patch(
+        "agent.auxiliary_client.call_llm",
+        side_effect=RuntimeError("test-only provider failure"),
+    ):
+        result = plan_room("compose a room", [])
+    assert not result.is_actionable
+    assert result.rationale == "LLM error: RuntimeError"

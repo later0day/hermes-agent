@@ -19,7 +19,7 @@ import random
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from agent.display import (
     KawaiiSpinner,
@@ -46,6 +46,11 @@ from agent.inline_tool_executors import (
 )
 from agent.message_metadata import stamp_data_use
 from agent.session_persistence import sync_rewritten_tool_rows
+from agent.tool_executor_deadline import (
+    _ConcurrentToolAuthorizationGate,
+    _authorization_gate_lock_timeout,
+    _resolve_concurrent_tool_timeout,
+)
 from agent.tool_dispatch_helpers import (
     _NEVER_PARALLEL_TOOLS, _is_destructive_command, _append_subdir_hint_to_multimodal,
     _context_pruned_argument_paths, _plan_tool_batch_segments, make_tool_result_message,
@@ -135,37 +140,8 @@ def _budget_for_agent(agent) -> BudgetConfig:
 
 _MAX_TOOL_WORKERS = 8  # concurrent worker threads per batch
 _DEFAULT_IMAGE_PARALLEL_REQUESTS = 4
-# Generous: slow-but-valid tool work must never be preempted by the batch guard.
-_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S = 420.0
 # Long enough for an approval round-trip, short enough that one wedged dispatch can't starve the batch.
 _START_ORDER_GATE_TIMEOUT_S = 120.0
-# Fallback only; the effective bound derives from approvals.timeout (_authorization_gate_lock_timeout).
-_AUTHORIZATION_GATE_LOCK_TIMEOUT_S = 360.0
-
-
-def _authorization_gate_lock_timeout() -> float:
-    """Authorization-lock bound = ``approval.human_wait.human_wait_ceiling`` (approval timeout +
-    margin, capped so it can't overflow Lock.acquire): never break serialization while a
-    prompt is answerable, never let a wedged holder park workers forever. Deliberately NOT
-    min()'d with the fallback so the gate never gives up early.
-
-    Delegates to ``approval.human_wait.human_wait_ceiling`` — the same bound that clamps a human-wait window's
-    deadline contribution — so the two can't drift. Long enough that serialization is never broken while a
-    legitimate approval prompt is still answerable; short enough that a wedged holder (hanging
-    ``pre_tool_call`` plugin, dead approval client) cannot park other workers forever (#79719). Resolved
-    once per gate (per batch), so a mid-process ``approvals.timeout`` change applies from the next batch.
-    """
-    try:
-        from approval.human_wait import human_wait_ceiling
-
-        # human_wait_ceiling is platform-safety-capped (agent/deadline.py MAX_SAFE_TIMEOUT_S): a huge
-        # approvals.timeout can no longer overflow Lock.acquire's time_t on macOS (#83220). Deliberately NOT
-        # min()'d with _AUTHORIZATION_GATE_LOCK_TIMEOUT_S — the gate must never give up while a legitimate
-        # approval prompt is still answerable (#79719), so a configured approvals.timeout above 360s must
-        # extend the gate.
-        return human_wait_ceiling()
-    except Exception:
-        return _AUTHORIZATION_GATE_LOCK_TIMEOUT_S
 
 
 class _BatchAbandoned(BaseException):
@@ -184,18 +160,6 @@ def _parse_tool_arguments(raw_arguments: Any) -> tuple[dict, Optional[str]]:
     return {}, json.dumps(
         {"error": "Invalid tool arguments", "message": "Tool arguments must be a valid JSON object; tool was not executed."},
         ensure_ascii=False,
-    )
-
-
-def _resolve_concurrent_tool_timeout() -> float | None:
-    """Per-batch concurrent deadline: ``timeouts.tools.concurrent_batch`` wins,
-    ``HERMES_CONCURRENT_TOOL_TIMEOUT_S`` is the legacy bridge, ``0``/negative disables."""
-    from agent.deadline import resolve_timeout
-
-    return resolve_timeout(
-        "tools.concurrent_batch",
-        default=_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S,
-        env_var="HERMES_CONCURRENT_TOOL_TIMEOUT_S",
     )
 
 
@@ -478,79 +442,6 @@ class _ToolCancelledResult(str):
     post_tool_call was already emitted, so a late-finishing abandoned worker must not report."""
 
 
-class _ConcurrentToolAuthorizationGate:
-    """Serialize policy prompts and exclude human approval waits from batch deadlines.
-
-    The acquire is BOUNDED: on expiry the worker prompts unserialized rather than starving
-    the batch behind a wedged plugin/approval client. Exclusion is measured at the SOURCE
-    of the human wait (``approval.gate.human_wait_seconds``), NOT as gate residency —
-    residency-based exclusion let a wedged plugin keep the deadline from ever firing.
-
-    Serialization keeps concurrent approval prompts from interleaving on the user's screen. The acquire is
-    BOUNDED: a worker wedged inside the gate (a hanging ``pre_tool_call`` plugin, or an approval round-trip
-    to a client that went away) must not park every other worker forever. On expiry the worker runs its
-    prompt unserialized — worst case is interleaved prompts, strictly better than permanent starvation (same
-    tradeoff as the start-order gate, #79705).
-    Gate residency is arbitrary code — using it as the exclusion signal let a wedged plugin grow the
-    exclusion 1:1 with wall clock, keeping the batch deadline's ``remaining`` constant so it never fired and
-    the turn hung forever (#79719). A wedged plugin now contributes nothing to the exclusion and the batch
-    times out normally, while a genuine approval wait (which can legitimately exceed any fixed bound) is
-    still excluded in full.
-    """
-
-    def __init__(self, *, lock_timeout: float | None = None, session_key: str | None = None) -> None:
-        self._serialization_lock = threading.Lock()
-        self._lock_timeout = _authorization_gate_lock_timeout() if lock_timeout is None else lock_timeout
-        self._session_key = session_key
-        if self._session_key is None:
-            # Snapshot on the SUBMITTING thread: excluded_seconds() is polled from the
-            # batch wait loop, whose context may differ from the workers'.
-            try:
-                from approval.context import get_current_session_key
-
-                self._session_key = get_current_session_key()
-            except Exception:
-                logger.debug(
-                    "authorization gate could not snapshot the session key; "
-                    "human-wait exclusion will re-resolve it at poll time",
-                    exc_info=True,
-                )
-        self._baseline_wait_seconds = self._human_wait_seconds()
-
-    def _human_wait_seconds(self) -> float:
-        try:
-            from approval.human_wait import human_wait_seconds
-
-            return human_wait_seconds(self._session_key)
-        except Exception:
-            return 0.0
-
-    def run(self, callback):
-        if not self._serialization_lock.acquire(timeout=self._lock_timeout):
-            # Deterministic failure (bad command, non-MCP URL, 401/403): every retry hits the same wall.
-            # Park immediately instead of burning the retry ladder and spamming N identical warnings
-            # (#65673). Auth failures park here too rather than returning. Returning ends the run task, and
-            # with it the only listener on ``_reconnect_event`` — so a 401 on the very first connect left
-            # the server unrevivable for the life of the process, even after the user re-authenticated with
-            # ``hermes mcp login``. Parking keeps the task alive so the 300s self-probe (and an explicit
-            # /mcp refresh) can pick up fresh tokens.
-            logger.warning(
-                "authorization gate lock not acquired after %.1fs "
-                "(holder wedged in a pre_tool_call plugin or approval "
-                "round-trip?); running prompt unserialized",
-                self._lock_timeout,
-            )
-            return callback()
-        try:
-            return callback()
-        finally:
-            self._serialization_lock.release()
-
-    def excluded_seconds(self) -> float:
-        """Return human-approval wait seconds accrued since the batch started."""
-        return max(0.0, self._human_wait_seconds() - self._baseline_wait_seconds)
-
-
 @contextlib.contextmanager
 def _registered_tool_worker(agent):
     """Track this worker tid for interrupt fan-out (``AIAgent.interrupt()``); on ANY exit
@@ -660,9 +551,9 @@ _IDENTICAL_READ_REPLAY_NOTICE = (
 def _mcp_tool_matches_raw_name(tool_name: str, raw_name: str) -> bool:
     try:
         from tools.mcp.manager import mcp_tool_matches_raw_name
-        return mcp_tool_matches_raw_name(tool_name, raw_name)
-    except Exception:
+    except ImportError:
         return False
+    return mcp_tool_matches_raw_name(tool_name, raw_name)
 
 
 def _pool_maintenance_list_filter_error(args: Mapping[str, Any]) -> dict[str, str] | None:
@@ -1046,7 +937,9 @@ def _run_sequential_tool_execution_middleware(
     from agent.daemon_pool import DaemonThreadPoolExecutor
 
     if prepared is None:
-        authorization_gate = _ConcurrentToolAuthorizationGate()
+        authorization_gate = _ConcurrentToolAuthorizationGate(
+            lock_timeout=_authorization_gate_lock_timeout(), log=logger,
+        )
         worker_tid: list[int] = []
 
     def _run() -> _ManagedToolResult:
@@ -1239,7 +1132,7 @@ def _commit_tool_result(
     agent._touch_activity(f"tool completed: {function_name} ({tool_duration:.1f}s){_status_suffix}")
 
     persisted_result = function_result
-    if _is_multimodal_tool_result(persisted_result):
+    if isinstance(persisted_result, dict) and _is_multimodal_tool_result(persisted_result):
         persisted_result = _persist_multimodal_text_parts(
             persisted_result, function_name, tool_call_id, get_active_env(effective_task_id), budget,
         )
@@ -1456,7 +1349,9 @@ class _ConcurrentBatch:
             if pc.parse_error is not None:
                 self.results[i] = _ToolOutcome(pc.ref(effective_task_id), pc.parse_error, 0.0, True, True)
         self.gate = _StartOrderGate(_start_order_gate_timeout(timeout_s))
-        self.authorization_gate = _ConcurrentToolAuthorizationGate()
+        self.authorization_gate = _ConcurrentToolAuthorizationGate(
+            lock_timeout=_authorization_gate_lock_timeout(), log=logger,
+        )
         self.timed_out_indices: set[int] = set()
 
     def _dispatch_worker(self, index: int, ref: _ToolCallRef, scope_block, start_gate: _WorkerStartOnce) -> Optional[_ToolOutcome]:

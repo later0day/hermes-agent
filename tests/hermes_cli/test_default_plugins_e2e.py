@@ -254,6 +254,7 @@ def _child_env(home: Path, os_home: Path, certificate: Path) -> dict[str, str]:
         "USERPROFILE": str(os_home),
         "HERMES_HOME": str(home),
         "HERMES_TEST_ISOLATION": str(home),
+        "HERMES_DISABLE_LAZY_INSTALLS": "0",
         "GIT_SSL_CAINFO": str(certificate),
         "NO_PROXY": "127.0.0.1,localhost",
         "no_proxy": "127.0.0.1,localhost",
@@ -379,7 +380,7 @@ def test_default_plugin_detached_install_is_real_end_to_end(tmp_path: Path):
                 wait_until(marker.is_file, timeout=180, interval=0.1, what="detached default-plugin install")
             except AssertionError as exc:
                 raise AssertionError(f"{exc}\n{_child_log(home)}") from exc
-            assert marker.read_text(encoding="utf-8").strip() == receipt["identity"]
+            assert json.loads(marker.read_text(encoding="utf-8"))["identity"] == receipt["identity"]
             wait_until(lambda: _process_finished(child_pid), timeout=30, what="detached child exit")
             child_pid = None
 

@@ -2,6 +2,67 @@ import { textWithoutReferenceLines } from '@/components/assistant-ui/reference-k
 import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
 import { isLiveTailReplyId } from '@/lib/spoken-reply'
 
+import { isLiveTailRow } from './optimistic-user-dedup'
+import { transcriptRowIds } from './pending-turn-identity'
+
+/**
+ * message.complete settled this stream row while REST was in flight, and
+ * the page already carries the same reply under its committed id (#70209).
+ * Only a row the page newly added counts: one already in the baseline is an
+ * earlier turn's answer (a resent prompt can repeat it word for word). An
+ * errored row carries a failure the committed text cannot show.
+ */
+export function committedAnswerOnPage(
+  page: ChatMessage[],
+  baselineById: ReadonlyMap<string, ChatMessage>,
+  current: ChatMessage
+): boolean {
+  const texts = [chatMessageText(current), replyAfterLastTool(current)]
+    .map(text => textWithoutReferenceLines(text).trim())
+    .filter(Boolean)
+
+  const lastUser = page.findLastIndex(message => message.role === 'user')
+  const liveRows = transcriptRowIds(current)
+
+  return (
+    Boolean(texts.length) &&
+    page.some((message, index) => {
+      if (
+        !(index > lastUser) ||
+        message.role !== 'assistant' ||
+        baselineById.has(message.id) ||
+        isLiveTailRow(message)
+      ) {
+        return false
+      }
+
+      // The completion bound the reply to its stored row. A tool turn's
+      // history folds that row into the bubble that opened the turn, whose
+      // text also carries the narration, so match the row, not the words.
+      if (liveRows.length && transcriptRowIds(message).some(id => liveRows.includes(id))) {
+        return true
+      }
+
+      // The committed row and the settled live row capture the same reply
+      // at two moments while it kept streaming, so neither side is
+      // guaranteed to be textually identical: accept either as a forward
+      // text-extension of the other, the same trade
+      // removeRepresentedLocalLiveProjection made in 2494b95929. A folded
+      // tool turn is compared by its answer, the text after its last tool.
+      return [chatMessageText(message), replyAfterLastTool(message)].some(full => {
+        const candidate = textWithoutReferenceLines(full).trim()
+
+        return texts.some(
+          text =>
+            candidate === text ||
+            isStrictAnswerTextExtension(candidate, text) ||
+            isStrictAnswerTextExtension(text, candidate)
+        )
+      })
+    })
+  )
+}
+
 /**
  * True when `next` is a pure forward extension of the previous *answer* text.
  * Empty previous answer never accepts a dump as an extension — that is how the

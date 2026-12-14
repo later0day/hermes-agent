@@ -363,7 +363,10 @@ def sudo_askpass_supported_once(env) -> bool:
     ):
         timeout = getattr(env, "_SUDO_PROBE_TIMEOUT_S", 3)
         try:
-            proc = env._run_bash(CAPABILITY_PROBE, timeout=timeout)
+            probe = (env._wrap_command(CAPABILITY_PROBE, env.cwd)
+                     if getattr(env, "is_local", False) and getattr(env, "_snapshot_ready", False)
+                     else CAPABILITY_PROBE)
+            proc = env._run_bash(probe, timeout=timeout)
             supported = env._wait_for_process(proc, timeout=timeout).get("returncode") == 0
         except _PROBE_ERRORS:
             logger.debug("sudo askpass capability probe failed", exc_info=True)

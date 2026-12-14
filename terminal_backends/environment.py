@@ -24,6 +24,7 @@ from typing import Callable, Iterable
 
 from hermes_constants import get_hermes_home
 from terminal_backends.teardown_scope import finalizer_must_hand_off, owner_scope, start_finalizer_worker
+from terminal_backends import terminal_scope
 from tools.context import consume_yield, is_interrupted, is_thread_interrupted
 from terminal_backends.environment_foreground import (
     _enter_foreground_spawn, _leave_foreground_spawn, _quiet_kill, _unregister_foreground_spawn,
@@ -142,9 +143,7 @@ def touch_activity_if_due(state: dict, label: str) -> None:
 def get_sandbox_dir() -> Path:
     """Host-side root for all sandbox storage (Docker workspaces, plugin backends'
     host-side state). ``TERMINAL_SANDBOX_DIR`` overrides ``{HERMES_HOME}/sandboxes``."""
-    from terminal_backends.terminal_scope import terminal_env
-
-    custom = terminal_env("TERMINAL_SANDBOX_DIR")
+    custom = terminal_scope.terminal_env("TERMINAL_SANDBOX_DIR")
     p = Path(custom) if custom else get_hermes_home() / "sandboxes"
     p.mkdir(parents=True, exist_ok=True)
     return p

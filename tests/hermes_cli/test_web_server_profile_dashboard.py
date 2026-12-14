@@ -8,6 +8,7 @@ import pytest
 
 from gateway.source_agent_binding import SourceAgentBindingStore
 from hermes_cli import web_models
+from hermes_cli.web_routers import skills as skill_routes
 
 
 @pytest.fixture()
@@ -43,6 +44,20 @@ def isolated_dashboard_profiles(tmp_path, monkeypatch):
     )
 
     return {"default": default_home, "worker_alpha": worker_home}
+
+
+@pytest.fixture()
+def registered_dingtalk():
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    platform_registry.register(PlatformEntry(
+        name="dingtalk", label="DingTalk", adapter_factory=lambda config: None,
+        check_fn=lambda: True, source="plugin",
+    ))
+    try:
+        yield
+    finally:
+        platform_registry.unregister("dingtalk")
 
 
 @pytest.mark.asyncio
@@ -121,6 +136,37 @@ async def test_profile_details_includes_bindings_kanban_cron_and_health(isolated
             "sandbox": False,
         },
     }
+
+
+@pytest.mark.parametrize("filename", ["MEMORY.md", "USER.md"])
+def test_profile_details_memory_preview_fails_closed(
+    isolated_dashboard_profiles, monkeypatch, caplog, filename,
+):
+    from agent import redact
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from hermes_cli.web_routers import profiles as profile_routes
+
+    original = "private-memory-preview-must-not-escape"
+    memory_dir = isolated_dashboard_profiles["worker_alpha"] / "memories"
+    memory_dir.mkdir()
+    (memory_dir / filename).write_text(original, encoding="utf-8")
+
+    def fail_redaction(text, **kwargs):
+        raise RuntimeError(f"redaction failed: {text}")
+
+    monkeypatch.setattr(redact, "redact_sensitive_text", fail_redaction)
+    app = FastAPI()
+    app.include_router(profile_routes.router)
+    with TestClient(app) as client:
+        response = client.get("/api/profiles/worker_alpha/details")
+
+    assert original not in response.text
+    assert original not in caplog.text
+    assert response.status_code == 200
+    previews = {item["name"]: item for item in response.json()["memory"]["previews"]}
+    assert previews[filename]["exists"] is True
+    assert previews[filename]["bytes"] == len(original.encode("utf-8"))
 
 
 @pytest.mark.asyncio
@@ -324,7 +370,7 @@ async def test_copy_profile_skills_from_default(isolated_dashboard_profiles):
         encoding="utf-8",
     )
 
-    result = await profile_routes.copy_profile_skills(
+    result = await skill_routes.copy_profile_skills(
         "worker_alpha",
         web_models.ProfileSkillsCopy(source_profile="default"),
     )
@@ -346,7 +392,7 @@ async def test_copy_selected_profile_skills_from_default(isolated_dashboard_prof
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(f"name: {skill}\n", encoding="utf-8")
 
-    result = await profile_routes.copy_profile_skills(
+    result = await skill_routes.copy_profile_skills(
         "worker_alpha",
         web_models.ProfileSkillsCopy(
             source_profile="default",
@@ -364,10 +410,8 @@ async def test_copy_selected_profile_skills_from_default(isolated_dashboard_prof
 
 @pytest.mark.asyncio
 async def test_copy_selected_profile_skill_rejects_path_traversal(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
-
     with pytest.raises(Exception) as excinfo:
-        await profile_routes.copy_profile_skills(
+        await skill_routes.copy_profile_skills(
             "worker_alpha",
             web_models.ProfileSkillsCopy(source_profile="default", skills=["../secret"]),
         )
@@ -385,7 +429,7 @@ async def test_delete_profile_skill_removes_only_target_skill(isolated_dashboard
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(f"name: {skill}\n", encoding="utf-8")
 
-    result = await profile_routes.delete_profile_skill("worker_alpha", "apple/notes")
+    result = await skill_routes.delete_profile_skill("worker_alpha", "apple/notes")
     details = await profile_routes.get_profile_details("worker_alpha")
 
     assert result["ok"] is True
@@ -398,17 +442,15 @@ async def test_delete_profile_skill_removes_only_target_skill(isolated_dashboard
 
 @pytest.mark.asyncio
 async def test_delete_profile_skill_rejects_default_and_path_traversal(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
-
     default_home = isolated_dashboard_profiles["default"]
     skill_dir = default_home / "skills" / "apple" / "notes"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text("name: notes\n", encoding="utf-8")
 
     with pytest.raises(Exception) as default_exc:
-        await profile_routes.delete_profile_skill("default", "apple/notes")
+        await skill_routes.delete_profile_skill("default", "apple/notes")
     with pytest.raises(Exception) as traversal_exc:
-        await profile_routes.delete_profile_skill("worker_alpha", "../secret")
+        await skill_routes.delete_profile_skill("worker_alpha", "../secret")
 
     assert getattr(default_exc.value, "status_code", None) == 400
     assert getattr(traversal_exc.value, "status_code", None) == 400
@@ -470,7 +512,6 @@ async def test_profile_skill_manifest_api_reads_writes_and_audits(
     monkeypatch,
 ):
     from gateway import agent_audit
-    from hermes_cli.web_routers import profiles as profile_routes
 
     audit_path = isolated_dashboard_profiles["default"] / "gateway_agent_audit.jsonl"
     monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
@@ -479,8 +520,8 @@ async def test_profile_skill_manifest_api_reads_writes_and_audits(
     manifest = skill_dir / "SKILL.md"
     manifest.write_text("name: arxiv\ndescription: old\n", encoding="utf-8")
 
-    loaded = await profile_routes.get_profile_skill_manifest("worker_alpha", "research/arxiv")
-    updated = await profile_routes.update_profile_skill_manifest(
+    loaded = await skill_routes.get_profile_skill_manifest("worker_alpha", "research/arxiv")
+    updated = await skill_routes.update_profile_skill_manifest(
         "worker_alpha",
         "research/arxiv",
         web_models.ProfileSkillManifestUpdate(
@@ -503,20 +544,18 @@ async def test_profile_skill_manifest_api_reads_writes_and_audits(
 async def test_profile_skill_manifest_api_rejects_default_and_path_traversal(
     isolated_dashboard_profiles,
 ):
-    from hermes_cli.web_routers import profiles as profile_routes
-
     default_skill = isolated_dashboard_profiles["default"] / "skills" / "demo"
     default_skill.mkdir(parents=True)
     (default_skill / "SKILL.md").write_text("name: demo\n", encoding="utf-8")
 
     with pytest.raises(Exception) as default_exc:
-        await profile_routes.update_profile_skill_manifest(
+        await skill_routes.update_profile_skill_manifest(
             "default",
             "demo",
             web_models.ProfileSkillManifestUpdate(content="name: demo\n"),
         )
     with pytest.raises(Exception) as traversal_exc:
-        await profile_routes.get_profile_skill_manifest("worker_alpha", "../secret")
+        await skill_routes.get_profile_skill_manifest("worker_alpha", "../secret")
 
     assert getattr(default_exc.value, "status_code", None) == 400
     assert getattr(traversal_exc.value, "status_code", None) == 400
@@ -853,15 +892,16 @@ async def test_profile_model_endpoint_updates_profile_config(isolated_dashboard_
 @pytest.mark.asyncio
 async def test_source_binding_api_and_session_annotation(isolated_dashboard_profiles, monkeypatch):
     import hermes_state
+    from fastapi.testclient import TestClient
+    from hermes_cli import web_server
     from hermes_cli.web_routers import profiles as profile_routes
-    from hermes_cli.web_routers import sessions as session_routes
 
     monkeypatch.setattr(
         hermes_state,
         "DEFAULT_DB_PATH",
         isolated_dashboard_profiles["default"] / "state.db",
     )
-    db = hermes_state.SessionDB()
+    db = hermes_state.SessionDB(db_path=isolated_dashboard_profiles["default"] / "state.db")
     try:
         db.create_session(
             "agent:worker_alpha:dingtalk:group:chat1:user1",
@@ -877,7 +917,11 @@ async def test_source_binding_api_and_session_annotation(isolated_dashboard_prof
             profile_name="worker_alpha",
         )
     )
-    sessions = session_routes.get_sessions(limit=10, offset=0)
+    client = TestClient(web_server.app)
+    client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+    response = client.get("/api/sessions?limit=10&offset=0")
+    assert response.status_code == 200
+    sessions = response.json()
 
     assert set_result["binding"]["profile_name"] == "worker_alpha"
     assert sessions["sessions"][0]["source_binding_key"] == "source:dingtalk:group:chat1:user1"
@@ -885,7 +929,9 @@ async def test_source_binding_api_and_session_annotation(isolated_dashboard_prof
     assert sessions["sessions"][0]["session_profile"] == "worker_alpha"
 
     cleared = await profile_routes.delete_source_binding("source:dingtalk:group:chat1:user1")
-    sessions_after = session_routes.get_sessions(limit=10, offset=0)
+    response_after = client.get("/api/sessions?limit=10&offset=0")
+    assert response_after.status_code == 200
+    sessions_after = response_after.json()
 
     assert cleared == {"ok": True, "deleted": True}
     assert sessions_after["sessions"][0]["bound_profile"] == "default"
@@ -894,6 +940,7 @@ async def test_source_binding_api_and_session_annotation(isolated_dashboard_prof
 @pytest.mark.asyncio
 async def test_source_binding_task_endpoint_creates_kanban_task_and_subscription(
     isolated_dashboard_profiles,
+    registered_dingtalk,
 ):
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_connect as kbc

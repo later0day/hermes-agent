@@ -118,6 +118,27 @@ class TestHandleVoiceCommand:
 
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("capability", [None, 1, "callable"])
+    async def test_voice_status_requires_callable_channel_info(self, runner, capability):
+        calls = []
+
+        def channel_info(guild_id):
+            calls.append(guild_id)
+            return {"channel_name": "Test channel", "member_count": 0, "members": []}
+
+        adapter = SimpleNamespace()
+        if capability is not None:
+            adapter.get_voice_channel_info = channel_info if capability == "callable" else capability
+        runner._delivery_adapter_for = lambda source: adapter
+        runner._get_guild_id = lambda event: 111
+
+        reply = await runner._handle_voice_command(_make_event("/voice status"))
+
+        assert bool(reply)
+        assert ("Test channel" in reply) is (capability == "callable")
+        assert calls == ([111] if capability == "callable" else [])
+
+    @pytest.mark.asyncio
     async def test_toggle_on_to_off(self, runner):
         runner._voice_mode["telegram:123"] = "voice_only"
         event = _make_event("/voice")

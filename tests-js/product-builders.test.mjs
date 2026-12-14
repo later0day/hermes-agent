@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, statSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, statSync, utimesSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -12,7 +12,11 @@ import { productOutput, publishDirectory, withProduct } from '../scripts/build/f
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 const temporary = []
-afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+const originalPath = process.env.PATH
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true })
+  process.env.PATH = originalPath
+})
 function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), 'product builders '))
   temporary.push(dir)
@@ -40,6 +44,23 @@ function webSource(source) {
   put(source, 'web/vite.config.ts', 'import { defineConfig } from "vite"; export default defineConfig({base: "/dashboard/", build: {outDir: "should-not-be-used"}});')
   put(source, 'web/public/retained.txt', 'retained public asset')
   put(source, 'web/public/favicon.ico', 'stale source icon')
+  const base = path.dirname(source)
+  put(base, 'bin/npm', `#!${process.execPath}\n// Docs dependencies are prepared by the fixture.\n`)
+  chmodSync(path.join(base, 'bin/npm'), 0o755)
+  process.env.PATH = `${path.join(base, 'bin')}${path.delimiter}${originalPath}`
+  put(source, 'apps/docs/package-lock.json', '{}')
+  put(source, 'apps/docs/scripts/prebuild.mjs', '')
+  put(source, 'apps/docs/scripts/postbuild.mjs', '')
+  put(source, 'apps/docs/node_modules/next/package.json', JSON.stringify({ type: 'module', bin: { next: 'bin/next.js' } }))
+  put(source, 'apps/docs/node_modules/next/bin/next.js', `
+    import { mkdirSync, writeFileSync } from 'node:fs'
+    if (process.argv.at(-1) !== 'build') throw new Error('Next must build')
+    if (process.env.HERMES_DOCS_BASE_PATH !== '/documentation') throw new Error('Wrong Docs basePath')
+    if (process.env.NEXT_PUBLIC_DOCS_BASE_PATH !== '/documentation') throw new Error('Wrong public Docs basePath')
+    mkdirSync('out/guide', { recursive: true })
+    writeFileSync('out/index.html', '<h1>Docs</h1>')
+    writeFileSync('out/guide/index.html', '<h1>Guide</h1>')
+  `)
 }
 
 test('product outputs exclude the source tree except supported generated destinations', async () => {
@@ -135,7 +156,9 @@ test('existing npm build directories can be rebuilt without adopting arbitrary o
 test('web compiles with prepared icons and workspace-local tools without writing source or tsbuildinfo', async () => {
   const { readdirSync, lstatSync } = await import('node:fs')
   function snapshot(dir) {
-    return Object.fromEntries(readdirSync(dir, { recursive: true }).sort().map(name => {
+    return Object.fromEntries(readdirSync(dir, { recursive: true }).sort().filter(name =>
+      !/^apps[/\\]docs[/\\](?:out|\.next|\.source)(?:[/\\]|$)/.test(name)
+    ).map(name => {
       const file = path.join(dir, name)
       const stat = lstatSync(file)
       return [name, stat.isFile() ? readFileSync(file).toString('base64') : 'directory or link']
@@ -154,6 +177,8 @@ test('web compiles with prepared icons and workspace-local tools without writing
   expect(readFileSync(path.join(out, 'favicon.ico'), 'utf8')).toBe('prepared icon bytes')
   expect(readFileSync(path.join(out, 'retained.txt'), 'utf8')).toBe('retained public asset')
   expect(readFileSync(path.join(out, 'index.html'), 'utf8')).toContain('/dashboard/assets/')
+  expect(readFileSync(path.join(out, 'documentation/index.html'), 'utf8')).toContain('Docs')
+  expect(readFileSync(path.join(out, 'documentation/guide/index.html'), 'utf8')).toContain('Guide')
   expect(snapshot(source)).toEqual(before)
   const second = path.join(base, 'second output')
   await buildWeb({ source, icons, out: second })

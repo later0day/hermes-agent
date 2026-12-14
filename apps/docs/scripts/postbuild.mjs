@@ -123,7 +123,7 @@ export function redirectScriptAsset() {
 }
 
 export function redirectHtml({ to, locale }, scriptUrl) {
-  const target = escapeMarkup(new URL(canonicalUrl(to)).pathname);
+  const target = escapeMarkup(publicHref(to));
   return `${redirectMarker}
 <!doctype html>
 <html lang="${locale}"><head><meta charset="utf-8">

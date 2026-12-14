@@ -91,7 +91,7 @@ def test_index_desc_limit_isolated_between_two_live_profiles(monkeypatch, tmp_pa
     from agent.learn_prompt import build_learn_prompt
     from agent.secret_scope import reset_multiplex_context, set_multiplex_context
     from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
-    from tools import skill_usage
+    from tools import schemas, skill_usage
     from tools.skill_linter import lint_content
 
     homes = {}
@@ -112,8 +112,8 @@ def test_index_desc_limit_isolated_between_two_live_profiles(monkeypatch, tmp_pa
         in_profile(home, lambda: skill_usage.mark_agent_created("hermes-release"))
 
     # Isolate only the memo storage; all reads below go through the public schema provider.
-    monkeypatch.setattr(model_tools, "_tool_defs_cache", {})
-    monkeypatch.setattr(model_tools, "_tool_defs_expiry", {})
+    monkeypatch.setattr(schemas, "_tool_defs_cache", {})
+    monkeypatch.setattr(schemas, "_tool_defs_expiry", {})
     multiplex = set_multiplex_context(True)
     review_prompts = []
 

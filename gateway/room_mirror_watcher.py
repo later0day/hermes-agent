@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any
 from agent.i18n import t
 
 if TYPE_CHECKING:
+    from gateway.config import Platform
+    from gateway.platforms.base import BasePlatformAdapter
     from gateway.platforms.event import MessageEvent
 
 logger = logging.getLogger("gateway.run")
@@ -40,6 +42,13 @@ INBOUND_ROOM_NOT_ROUTED = object()
 
 class GatewayRoomMirrorMixin:
     """Room<->chat bridge for GatewayRunner: outbound mirror loop + opt-in inbound routing (C2)."""
+
+    if TYPE_CHECKING:
+        _running: bool
+
+        def _authorization_adapter(
+            self, platform: Platform | None, profile: str | None = None,
+        ) -> BasePlatformAdapter | None: ...
 
     # In-memory index of inbound-enabled chat sources. The inbound hook runs on EVERY plain message before
     # _handle_message claims the session, where upstream requires no awaits (a second message in that window

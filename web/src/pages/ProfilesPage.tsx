@@ -33,7 +33,7 @@ import {
   type ProfileBindingSummary,
 } from "@/lib/api-profile-bindings";
 import { ProfileBindingEditor } from "@/components/ProfileBindingEditor";
-import type { UnfinishedProfileDelete } from "@/lib/api-profiles";
+import { profilesApi, type UnfinishedProfileDelete } from "@/lib/api-profiles";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
@@ -549,7 +549,7 @@ export default function ProfilesPage() {
   }, [modelChoices]);
 
   const load = useCallback(() => {
-    Promise.all([api.getProfiles(), api.getActiveProfile().catch(() => null)])
+    Promise.all([profilesApi.getProfiles(), profilesApi.getActiveProfile().catch(() => null)])
       .then(([res, active]) => {
         setProfiles(res.profiles);
         setUnfinishedDeletes(res.unfinished_deletes);
@@ -605,7 +605,7 @@ export default function ProfilesPage() {
             (c) => `${c.provider}\u0000${c.model}` === modelChoice,
           )
         : undefined;
-      const res = await api.createProfile({
+      const res = await profilesApi.createProfile({
         name,
         clone_from: cloneFrom,
         clone_all: cloning && cloneAll,
@@ -652,7 +652,7 @@ export default function ProfilesPage() {
       return;
     }
     try {
-      await api.renameProfile(renamingFrom, target);
+      await profilesApi.renameProfile(renamingFrom, target);
       showToast(`${t.profiles.renamed}: ${renamingFrom} → ${target}`, "success");
       setRenamingFrom(null);
       setRenameTo("");
@@ -667,7 +667,7 @@ export default function ProfilesPage() {
     try {
       // The backend normalizes/validates the name; trust the canonical
       // value it returns rather than the raw input.
-      const { active } = await api.setActiveProfile(name);
+      const { active } = await profilesApi.setActiveProfile(name);
       setProfile(active);
       showToast(
         `${L.activeSet}: ${active} — ${L.activeSetHint.replace("{name}", active)}`,
@@ -706,7 +706,7 @@ export default function ProfilesPage() {
       setSoulText("");
       activeSoulRequest.current = name;
       try {
-        const soul = await api.getProfileSoul(name);
+        const soul = await profilesApi.getProfileSoul(name);
         if (activeSoulRequest.current === name) {
           setSoulText(soul.content);
         }
@@ -722,7 +722,7 @@ export default function ProfilesPage() {
   const handleSaveSoul = async (name: string) => {
     setSoulSaving(true);
     try {
-      await api.updateProfileSoul(name, soulText);
+      await profilesApi.updateProfileSoul(name, soulText);
       showToast(`${t.profiles.soulSaved}: ${name}`, "success");
       activeSoulRequest.current = null;
       setEditingSoulFor(null);
@@ -753,7 +753,7 @@ export default function ProfilesPage() {
     setDescSaving(true);
     activeDescRequest.current = name;
     try {
-      const res = await api.updateProfileDescription(name, descText);
+      const res = await profilesApi.updateProfileDescription(name, descText);
       // Profile-list state always reflects the persisted result, but only
       // touch the open editor if it's still showing this profile.
       setProfiles((prev) =>
@@ -786,7 +786,7 @@ export default function ProfilesPage() {
     setDescribing(true);
     activeDescRequest.current = name;
     try {
-      const res = await api.describeProfileAuto(name);
+      const res = await profilesApi.describeProfileAuto(name);
       const current = activeDescRequest.current === name;
       if (res.ok && res.description != null) {
         if (current) setDescText(res.description);
@@ -839,7 +839,7 @@ export default function ProfilesPage() {
     if (!picked) return;
     setModelSaving(true);
     try {
-      await api.setProfileModel(name, picked.provider, picked.model);
+      await profilesApi.setProfileModel(name, picked.provider, picked.model);
       showToast(`${L.modelSaved}: ${picked.model}`, "success");
       setProfiles((prev) =>
         prev.map((p) =>
@@ -868,7 +868,7 @@ export default function ProfilesPage() {
   const handleCopyTerminalCommand = async (name: string) => {
     let cmd: string;
     try {
-      const res = await api.getProfileSetupCommand(name);
+      const res = await profilesApi.getProfileSetupCommand(name);
       cmd = res.command;
     } catch (e) {
       showToast(`${t.status.error}: ${errorMessage(e)}`, "error");
@@ -885,7 +885,7 @@ export default function ProfilesPage() {
     onDelete: useCallback(
       async (name: string) => {
         try {
-          await api.deleteProfile(name);
+          await profilesApi.deleteProfile(name);
           showToast(`${t.profiles.deleted}: ${name}`, "success");
           load();
         } catch (e) {

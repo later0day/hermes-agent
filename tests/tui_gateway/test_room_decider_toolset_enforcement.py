@@ -19,9 +19,9 @@ import tui_gateway.server as srv
 from gateway import hosted_rooms
 from persistence_assembly import open_persistence, profile_scope
 from tests.fixtures.storage_seed import seed_session
-from tools import mcp_tool_agent as _mcp_agent
-from tools import mcp_tool_discovery as _mcp_discovery
-from tools import mcp_tool_lifecycle as _mcp_lifecycle
+import agent.tool_snapshot as _mcp_agent
+import tools.mcp.manager as _mcp_discovery
+import tools.mcp.runtime as _mcp_lifecycle
 from tui_gateway.hosted_room_service import HostedRoomService
 
 FULL_ENGINEER = ["bot_room", "browser", "clarify", "code_execution", "delegation", "file", "terminal", "todo", "web"]
@@ -62,8 +62,8 @@ def test_default_profile_decider_is_restricted(tmp_path: Path, store):
 
 
 def test_live_reload_keeps_decider_restricted_and_worker_full(tmp_path: Path, monkeypatch, request):
-    """``reload.mcp`` re-resolves every live session's toolset from config; the decider must stay
-    orchestration-only while a worker in the same room gets its full config toolset back."""
+    """``reload.mcp`` re-resolves live toolsets only in the requesting profile; the decider must stay
+    orchestration-only while a worker gets its full config toolset back on its own reload."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     for profile in ("lead", "backend"):
         home = tmp_path / "profiles" / profile
@@ -72,8 +72,12 @@ def test_live_reload_keeps_decider_restricted_and_worker_full(tmp_path: Path, mo
         request.addfinalizer(profile_store.close)
         _decider_room(profile_store, decider="lead", worker="backend", placement="shared")
     seen: dict[str, list[str] | None] = {}
-    monkeypatch.setattr(_mcp_lifecycle, "shutdown_mcp_servers", lambda: None)
-    monkeypatch.setattr(_mcp_discovery, "discover_mcp_tools", lambda: None)
+    monkeypatch.setattr(_mcp_discovery, "retry_mcp_connections_now", lambda: None)
+    monkeypatch.setattr(_mcp_discovery, "reconcile_mcp_servers_with_config",
+                        lambda: {"removed": [], "added": [], "pending": []})
+    monkeypatch.setattr(_mcp_lifecycle, "wake_disconnected_mcp_servers", lambda: None)
+    monkeypatch.setattr(_mcp_lifecycle, "refresh_live_mcp_server_tools", lambda: None)
+    monkeypatch.setattr(_mcp_agent, "reprobe_tool_availability", lambda: None)
     monkeypatch.setattr(_mcp_agent, "refresh_agent_mcp_tools",
                         lambda agent, **kw: seen.__setitem__(agent.name, kw.get("enabled_override")) or set())
     monkeypatch.setattr(srv, "_load_enabled_toolsets", lambda platform=None: list(FULL_ENGINEER))
@@ -94,7 +98,13 @@ def test_live_reload_keeps_decider_restricted_and_worker_full(tmp_path: Path, mo
 
     assert resp["result"]["status"] == "reloaded"
     assert seen["lead"] == ORCHESTRATION_ONLY
+    assert "backend" not in seen
+
+    resp = srv._methods["reload.mcp"](2, {"session_id": "W", "confirm": True})
+
+    assert resp["result"]["status"] == "reloaded"
     assert seen["backend"] == FULL_ENGINEER
+    assert seen["lead"] == ORCHESTRATION_ONLY
 
 
 def test_resumed_member_sessions_resolve_room_from_persisted_title(tmp_path: Path, monkeypatch, request):
@@ -120,6 +130,17 @@ def test_resumed_member_sessions_resolve_room_from_persisted_title(tmp_path: Pat
     assert srv._room_decider_toolset_filter(
         lead, list(FULL_ENGINEER), persistence=lead_store, placement="profile"
     ) == ORCHESTRATION_ONLY
+
+
+def test_default_profile_resumed_room_title_uses_current_store_api(tmp_path: Path, monkeypatch, request):
+    """The launch profile has no ``profile_home`` override; its resumed room row uses the same repository API."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    db = open_persistence(profile_scope(home=tmp_path))
+    request.addfinalizer(db.close)
+    seed_session(db, "s-default-room", "bot_room", title="Group: room-1")
+    session = {"source": "bot_room", "session_key": "s-default-room", "profile_home": None}
+
+    assert srv._room_session_title(session) == "Group: room-1"
 
 
 def test_legacy_group_fence_holds_for_resumed_room_sessions(tmp_path: Path, monkeypatch, request):

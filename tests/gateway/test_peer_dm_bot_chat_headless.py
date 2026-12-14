@@ -39,6 +39,7 @@ async def headless(tmp_path, monkeypatch, api_store):
     store = SessionStore(tmp_path / 'sessions', GatewayConfig())
     runner = SimpleNamespace(session_store=store, _session_db=store.persistence, adapters={}, _draining=False,
                              _evict_cached_agent=lambda route: None, _cached_agent_for=lambda route: None,
+                             _persist_active_agents=lambda: None,
                              persistence=api_store(store.persistence))
     # The gateway owns its home's session authority; no Desktop/CLI ever made a "Bot Chat".
     authority = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='fixture')

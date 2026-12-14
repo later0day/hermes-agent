@@ -19,6 +19,7 @@ Behaviour contracts, with the summariser stubbed at its model boundary:
 from __future__ import annotations
 
 import copy
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -653,7 +654,7 @@ def test_splice_carries_the_passs_main_model_fallback_and_call_telemetry(monkeyp
 
 def _loop_response(*, prompt_tokens: int, tool_call_id: str | None = None, content=None):
     tool_calls = [SimpleNamespace(
-        id=tool_call_id, type="function", function=SimpleNamespace(name="web_search", arguments='{"query": "q"}'),
+        id=tool_call_id, type="function", function=SimpleNamespace(name="web_search", arguments=json.dumps({'query': f'q {tool_call_id}'})),
     )] if tool_call_id else None
     msg = SimpleNamespace(content=content, tool_calls=tool_calls, reasoning_content=None, reasoning=None)
     resp = SimpleNamespace(

@@ -414,7 +414,7 @@ async def test_legacy_send_error_redacts_bot_token_without_traceback(monkeypatch
     adapter = _make_adapter({"rich_messages": False})
     adapter._bot.send_message = AsyncMock(
         side_effect=BadRequest(
-            f"Bad Request: https://api.telegram.org/bot{token}/sendMessage"
+            f"https://api.telegram.org/bot{token}/sendMessage"
         )
     )
 
@@ -819,7 +819,7 @@ async def test_legacy_edit_error_logs_redacted_bot_token_without_traceback(monke
     adapter = _make_adapter()
     adapter._bot.edit_message_text = AsyncMock(
         side_effect=BadRequest(
-            f"Bad Request: https://api.telegram.org/bot{token}/editMessageText"
+            f"https://api.telegram.org/bot{token}/editMessageText"
         )
     )
 

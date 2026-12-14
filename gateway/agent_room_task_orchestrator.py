@@ -258,6 +258,38 @@ class OrchestrationResult:
         }
 
 
+def _mark_remaining_fenced(
+    active_this_level: list[PlannedSubtask],
+    later_levels: list[list[PlannedSubtask]],
+    results_by_idx: dict[int, SubtaskResult],
+    out: OrchestrationResult,
+) -> None:
+    """Fence the active level and unrecorded later tasks, without counters."""
+    out.fenced_mid_flight = True
+    for u in active_this_level:
+        u_result = SubtaskResult(
+            index=u.index,
+            title=u.title,
+            assignee=u.assignee,
+            status="fenced",
+        )
+        results_by_idx[u.index] = u_result
+        out.results.append(u_result)
+    for later in later_levels:
+        for u in later:
+            if u.index in results_by_idx:
+                continue
+            u_result = SubtaskResult(
+                index=u.index,
+                title=u.title,
+                assignee=u.assignee,
+                status="fenced",
+            )
+            results_by_idx[u.index] = u_result
+            out.results.append(u_result)
+    out.results.sort(key=lambda r: r.index)
+
+
 async def orchestrate(
     subtasks: list[PlannedSubtask],
     *,
@@ -358,30 +390,9 @@ async def orchestrate(
                         "orchestrator: room=%s fenced before level %d dispatch; "
                         "aborting remainder", room_id, level_i,
                     )
-                    out.fenced_mid_flight = True
-                    for u in active_this_level:
-                        u_result = SubtaskResult(
-                            index=u.index,
-                            title=u.title,
-                            assignee=u.assignee,
-                            status="fenced",
-                        )
-                        results_by_idx[u.index] = u_result
-                        out.results.append(u_result)
-                    # Any tasks in later levels also fenced.
-                    for later in levels[level_i + 1:]:
-                        for u in later:
-                            if u.index in results_by_idx:
-                                continue
-                            u_result = SubtaskResult(
-                                index=u.index,
-                                title=u.title,
-                                assignee=u.assignee,
-                                status="fenced",
-                            )
-                            results_by_idx[u.index] = u_result
-                            out.results.append(u_result)
-                    out.results.sort(key=lambda r: r.index)
+                    _mark_remaining_fenced(
+                        active_this_level, levels[level_i + 1:], results_by_idx, out,
+                    )
                     return out
 
         # Dispatch this level's active tasks concurrently.
@@ -402,8 +413,8 @@ async def orchestrate(
                 )
             except Exception as exc:
                 logger.warning(
-                    "orchestrator: room=%s subtask idx=%d (%s) failed: %s",
-                    room_id, task.index, task.assignee, exc,
+                    "orchestrator: subtask dispatch failed (%s); recording failed result",
+                    type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
                 )
                 return SubtaskResult(
                     index=task.index,

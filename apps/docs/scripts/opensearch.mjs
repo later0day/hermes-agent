@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LOCALES, SITE_URL, canonicalUrl, localizedHref, publicHref } from '../src/lib/urls.ts';
+import { LOCALES, SITE_URL, canonicalUrl, localizedHref, officialHref } from '../src/lib/urls.ts';
 
 const SHORT_NAME = 'Hermes Agent';
 const DESCRIPTION = 'Search Hermes Agent';
@@ -20,9 +20,9 @@ function searchForm(locale) {
 }
 
 export function openSearchXml(locale = 'en') {
-  const favicon = new URL(publicHref('/img/favicon.ico'), SITE_URL).href;
+  const favicon = new URL(officialHref('/img/favicon.ico'), SITE_URL).href;
   const searchPage = canonicalUrl(localizedHref('/search', locale));
-  const descriptor = new URL(publicHref(localizedHref('/opensearch.xml', locale)), SITE_URL).href;
+  const descriptor = new URL(officialHref(localizedHref('/opensearch.xml', locale)), SITE_URL).href;
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"',

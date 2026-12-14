@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from gateway.agent_room_observer_parse import parse_observer_decision
 
 
@@ -145,3 +147,48 @@ def test_native_tool_result_wins_over_trailing_prose():
     ])
     d = parse_observer_decision(rr)
     assert d.target_member == "finance"
+
+
+@pytest.mark.parametrize("tool_content", [None, [], "{invalid", "null"])
+def test_invalid_tool_result_falls_through_to_assistant_call(tool_content):
+    d = parse_observer_decision(_rr([
+        {"role": "assistant", "content": '{"member": "text_target"}',
+         "tool_calls": [{"function": {"name": "route_to_member",
+                                      "arguments": '{"member": "call_target"}'}}]},
+        {"role": "tool", "content": tool_content},
+        {"role": "assistant", "content": '{"member": "later_text_target"}'},
+    ]))
+    assert d.target_member == "call_target"
+
+
+@pytest.mark.parametrize("last_content", ["No routing decision", "", None])
+def test_text_fallback_does_not_reuse_earlier_assistant(last_content):
+    d = parse_observer_decision(_rr([
+        {"role": "assistant", "content": '{"member": "earlier_target"}'},
+        {"role": "assistant", "content": last_content},
+    ]))
+    assert d.target_member == ""
+    assert d.is_new_topic is True
+
+
+@pytest.mark.parametrize("content", [
+    "route_to_member(member='finance', reason=unknown)",
+    "route_to_member(member='finance', reason={[]: 'unhashable'})",
+    "decompose_and_route(tasks=]) route_to_member(member='finance')",
+    '<tool>{invalid}</tool><tool>{"member": "finance"}</tool>',
+    '{"unrelated": true} route_to_member(member="ignored")',
+])
+def test_text_parse_fallbacks_preserve_payload_precedence(content):
+    d = parse_observer_decision(_rr([{"role": "assistant", "content": content}]))
+    expected = "" if content.startswith('{"unrelated"') else "finance"
+    assert d.target_member == expected
+
+
+def test_native_result_precedes_conflicting_assistant_call_and_text():
+    d = parse_observer_decision(_rr([
+        {"role": "tool", "content": '{"member": "native_target"}'},
+        {"role": "assistant", "content": '{"member": "text_target"}',
+         "tool_calls": [{"function": {"name": "route_to_member",
+                                      "arguments": '{"member": "call_target"}'}}]},
+    ]))
+    assert d.target_member == "native_target"

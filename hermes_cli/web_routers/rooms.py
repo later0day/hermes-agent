@@ -149,6 +149,15 @@ async def post_rooms_plan_confirm(request: Request, body: _RoomPlanConfirmReques
     if not plan.is_actionable:
         raise HTTPException(status_code=422, detail="Pending plan is not actionable.")
 
+    member_names: list[str] = []
+    members_with_desc: list[tuple[str, str]] = []
+    for member in plan.members:
+        name = member.name if member.is_new else member.profile
+        if name is None:
+            raise HTTPException(status_code=422, detail="Existing plan member is missing a profile.")
+        member_names.append(name)
+        members_with_desc.append((name, member.description))
+
     created_profiles: list[str] = []
     for member in plan.new_profiles:
         try:
@@ -187,10 +196,6 @@ async def post_rooms_plan_confirm(request: Request, body: _RoomPlanConfirmReques
         if store.get_room_by_name(room_name) is not None:
             room_name = f"{room_name}_{uuid.uuid4().hex[:6]}"
 
-        member_names = [m.profile if not m.is_new else m.name for m in plan.members]
-        members_with_desc = [
-            (m.profile if not m.is_new else m.name, m.description) for m in plan.members
-        ]
         observer_name = observer_profile_name_for(room_name)
         if profile_exists(observer_name):
             _rollback_created_profiles(created_profiles)

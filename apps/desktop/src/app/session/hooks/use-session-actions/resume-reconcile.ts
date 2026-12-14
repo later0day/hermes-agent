@@ -13,11 +13,21 @@
  */
 
 import { type ChatMessage, rearmRunningToolTail, toChatMessages } from '@/lib/chat-messages'
-import type { SessionMessage, SessionResumeResult } from '@/types/hermes'
+import type { SessionMessage, SessionMessagesResponse, SessionResumeResult } from '@/types/hermes'
 
 import { reconcilePersistedLiveTurn } from './persisted-live-turn'
+import { prefetchServesResume } from './resume-barrier-reread'
+import type { ResumeAttemptOptions } from './resume-latches'
 import { turnSettledSince } from './settled-turns'
-import { appendLiveSessionProjection, reconcileDurableHistory } from './utils'
+import {
+  appendLiveSessionProjection,
+  chatMessageArraysEquivalent,
+  dedupeInflightUserAgainstTranscript,
+  overlayConcurrentMessageChanges,
+  preserveLocalPendingTurnMessages,
+  reconcileDurableHistory,
+  removeRepresentedLocalLiveProjection
+} from './utils'
 
 /**
  * Whether a re-resume of the chat on screen must keep the live transcript: a
@@ -31,6 +41,120 @@ export function liveTurnSettledDuringResume(
   sameSession: boolean
 ): boolean {
   return sameSession && turnSettledSince(resumed.session_id, startedAtS * 1000)
+}
+
+interface ResumeTranscriptReconcileOptions {
+  currentMessages: ChatMessage[]
+  localSnapshot: ChatMessage[]
+  options?: Pick<ResumeAttemptOptions, 'authoritativeSnapshot'>
+  prefetchApplied: boolean
+  prefetchedStoredSessionId: string | null
+  prefetchedTranscriptMessages: ChatMessage[] | null
+  prefetchedResult: SessionMessagesResponse | null
+  resumed: SessionResumeResult
+  resumedSameSelectedSession: boolean
+  resumeStartMessages: ChatMessage[]
+  resumeStartedAt: number
+  resumeRuntimeBaselineMessages: ChatMessage[]
+  sessionStateByRuntimeId: ReadonlyMap<string, { messages: ChatMessage[] }>
+}
+
+/** Reconcile the settled resume/page snapshot before journal recovery and view publication. */
+export function reconcileResumedTranscript({
+  currentMessages,
+  localSnapshot,
+  options,
+  prefetchApplied,
+  prefetchedStoredSessionId,
+  prefetchedTranscriptMessages,
+  prefetchedResult,
+  resumed,
+  resumedSameSelectedSession,
+  resumeStartMessages,
+  resumeStartedAt,
+  resumeRuntimeBaselineMessages,
+  sessionStateByRuntimeId
+}: ResumeTranscriptReconcileOptions): {
+  preferredMessages: ChatMessage[]
+  preferredWithRuntimeChanges: ChatMessage[]
+  prefetchMatchesResumedSession: boolean
+} {
+  // A current prefetch skips converting the resume payload (over a second
+  // on a 1000+-message session); a page older than the resume snapshot
+  // (it lacks a durable row the resume carries) yields to that snapshot.
+  const prefetchMatchesResumedSession = prefetchServesResume(prefetchedStoredSessionId, resumed, prefetchedResult)
+
+  const hasLiveProjection = Boolean(resumed.inflight || resumed.queued)
+
+  const preferredMessages = (() => {
+    // A reply the live stream settled during the RPC is newer than this snapshot (resume-reconcile.ts).
+    if (
+      (options?.authoritativeSnapshot && resumed.messages.length === 0 && !hasLiveProjection) ||
+      liveTurnSettledDuringResume(resumed, resumeStartedAt, resumedSameSelectedSession)
+    ) {
+      return currentMessages
+    }
+
+    if (prefetchApplied && prefetchMatchesResumedSession) {
+      if (hasLiveProjection && prefetchedTranscriptMessages) {
+        const runtimeMessages = toChatMessages(resumed.messages)
+        const previousMessages = removeRepresentedLocalLiveProjection(currentMessages, resumed)
+
+        // Omitted-messages resumes stay safe here: `resumed.messages`
+        // is empty, so `runtimeMessages` has no anchor and the dedupe
+        // helper returns the projection unchanged, while the REST
+        // prefetch below remains the authoritative transcript — the
+        // same "graft, don't rebuild" outcome the pre-restructure
+        // messages_omitted branch produced.
+        const liveProjection = dedupeInflightUserAgainstTranscript(
+          prefetchedTranscriptMessages,
+          runtimeMessages,
+          resumed
+        )
+
+        const resumedMessages = reconcileAuthoritativeChatMessages(
+          prefetchedTranscriptMessages,
+          previousMessages,
+          liveProjection,
+          prefetchedResult?.messages
+        )
+
+        const withConcurrentChanges = overlayConcurrentMessageChanges(
+          resumedMessages,
+          localSnapshot,
+          currentMessages
+        )
+
+        return chatMessageArraysEquivalent(currentMessages, withConcurrentChanges)
+          ? currentMessages
+          : withConcurrentChanges
+      }
+
+      if (!hasLiveProjection) {
+        return localSnapshot
+      }
+    }
+
+    const previousMessages = resumedSameSelectedSession
+      ? preserveLocalPendingTurnMessages(currentMessages, resumeStartMessages)
+      : currentMessages
+
+    const resumedMessages = reconcileAuthoritativeMessages(resumed.messages, previousMessages, resumed)
+
+    return chatMessageArraysEquivalent(currentMessages, resumedMessages) ? currentMessages : resumedMessages
+  })()
+
+  const currentRuntimeMessages =
+    sessionStateByRuntimeId.get(resumed.session_id)?.messages ?? resumeRuntimeBaselineMessages
+
+  const preferredWithRuntimeChanges = overlayConcurrentMessageChanges(
+    preferredMessages,
+    resumeRuntimeBaselineMessages,
+    currentRuntimeMessages,
+    { settledResume: resumed.running === false && !hasLiveProjection }
+  )
+
+  return { preferredMessages, preferredWithRuntimeChanges, prefetchMatchesResumedSession }
 }
 
 export function reconcileAuthoritativeChatMessages(

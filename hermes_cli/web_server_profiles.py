@@ -882,12 +882,8 @@ def _profile_memory_summary(name: str, profile_dir: Path) -> dict[str, Any]:
                 size = path.stat().st_size
                 raw = path.read_text(encoding="utf-8-sig", errors="replace")
                 truncated = len(raw) > limit
-                content = raw[:limit]
-                try:
-                    from agent.redact import redact_sensitive_text
-                    content = redact_sensitive_text(content, force=True)
-                except Exception:
-                    pass
+                from agent.redact import redact_for_egress
+                content = redact_for_egress(raw[:limit])
             except OSError:
                 exists = False
         return {

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -761,7 +761,8 @@ class SQLiteHostedRoomRepository:
                 room_id, seq, event_id, "room.members_changed", actor_json,
                 int(room["authority_epoch"]), payload_json, now))
             updated = conn.execute(_SELECT_ROOM, (room_id,)).fetchone()
-            return {**_room_from_row(updated), "event": _event_from_row(_load_event(conn, room_id, event_id))}
+            event = _reload(conn, _SELECT_EVENT, (room_id, event_id), "updated event could not be reloaded")
+            return {**_room_from_row(updated), "event": _event_from_row(event)}
         with translated():
             return self._files._hosted_write(placement, write, immediate=True)
 
@@ -776,6 +777,23 @@ class SQLiteHostedRoomRepository:
                 conn, room_id=room_id, event_id=event_id, kind=kind, actor=normalized_actor, actor_json=actor_json,
                 payload_json=payload_json, authority_gateway_id=authority_gateway_id, authority_epoch=authority_epoch,
                 expected_latest_seq=expected_latest_seq, control_reserve=control_reserve, now=now), immediate=True)
+
+    def append_event_with_sidecar(self, *, placement: HostedPlacement, room_id: str, event_id: str, kind: str, actor: Mapping[str, str], payload_json: str, authority_gateway_id: str, authority_epoch: int, write_sidecar: Callable[[sqlite3.Connection], None], now: float | None = None) -> Mapping[str, JsonValue]:
+        """Append an event and its install-specific SQL sidecar in one transaction."""
+        normalized_actor = dict(actor)
+        actor_json = _actor_json(normalized_actor)
+        now = _now(now)
+
+        def write(conn: sqlite3.Connection) -> dict[str, Any]:
+            write_sidecar(conn)
+            return _append_locked(
+                conn, room_id=room_id, event_id=event_id, kind=kind, actor=normalized_actor,
+                actor_json=actor_json, payload_json=payload_json,
+                authority_gateway_id=authority_gateway_id, authority_epoch=authority_epoch,
+                expected_latest_seq=None, control_reserve=False, now=now)
+
+        with translated():
+            return self._files._hosted_write(placement, write, immediate=True)
 
     # The caller validates the room, event id and authority first; the omitted routing, the record's rules, the lead
     # check and the retry comparison all resolve inside the append's write.

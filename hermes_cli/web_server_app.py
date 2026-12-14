@@ -93,7 +93,7 @@ async def standalone_lifespan(app: "FastAPI"):
             if hosted_room_start_cancel.is_set():
                 _hosted_groups.stop_hosted_room_service(timeout=1.0)
 
-    # dashboard.sessions=gateway: rooms ride the relayed socket to the gateway, which runs its own service.
+    # Session relay alone does not move Rooms: only hosted_rooms.gateway_handoff opts into gateway ownership.
     from hermes_cli.web_server_session_relay import hosted_rooms_on_gateway
 
     hosted_room_start_thread: threading.Thread | None = None

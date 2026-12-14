@@ -1436,6 +1436,16 @@ class TestPrefixWithinUtf16Limit:
     def test_fits_entirely(self):
         assert _prefix_within_utf16_limit("hello", 10) == "hello"
 
+    @pytest.mark.parametrize("budget, expected", [(0, ""), (1, "A"), (2, "A"), (3, "A\U0001f600"), (4, "A\U0001f600B")])
+    def test_mixed_width_prefix_is_maximal(self, budget, expected):
+        from gateway.platforms.base import fit_prefix
+
+        text = "A\U0001f600B"
+        assert _prefix_within_utf16_limit(text, budget) == expected
+        assert fit_prefix(text, budget, utf16_len, suffix="~") == (
+            text if expected == text else expected + "~"
+        )
+
 
     def test_all_emoji(self):
         msg = "😀" * 10  # 20 UTF-16 units

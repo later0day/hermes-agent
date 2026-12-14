@@ -20,7 +20,7 @@ import types
 from tests.tui_gateway import test_tui_gateway_server as _base
 
 _neuter_agent_prewarm_timer = _base._neuter_agent_prewarm_timer
-_reap_leaked_notification_pollers = _base._reap_leaked_notification_pollers
+_disable_background_notification_pollers = _base._disable_background_notification_pollers
 _HandleRepositories = _base._HandleRepositories
 _fakes_are_handles = _base._fakes_are_handles
 _route_store = _base._route_store

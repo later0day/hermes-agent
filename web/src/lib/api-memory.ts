@@ -1,4 +1,5 @@
-import { api, fetchJSON } from "@/lib/api";
+import { fetchJSON } from "@/lib/api";
+import { profilesApi } from "@/lib/api-profiles";
 
 export type MemoryDoc = "MEMORY.md" | "USER.md";
 export type MemoryPageDoc = MemoryDoc | "SOUL.md";
@@ -11,11 +12,11 @@ export const memoryApi = {
     content: string; exists: boolean; chars?: number; char_limit?: number;
   }> =>
     doc === "SOUL.md"
-      ? api.getProfileSoul(profile)
+      ? profilesApi.getProfileSoul(profile)
       : fetchJSON<{ content: string; exists: boolean; chars?: number; char_limit?: number }>(memoryUrl(profile, doc)),
   update: (profile: string, doc: MemoryPageDoc, content: string) =>
     doc === "SOUL.md"
-      ? api.updateProfileSoul(profile, content)
+      ? profilesApi.updateProfileSoul(profile, content)
       : fetchJSON<{ ok: boolean }>(memoryUrl(profile, doc), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },

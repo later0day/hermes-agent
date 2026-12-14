@@ -288,5 +288,5 @@ class AgentRoomMessagesStore:
         with self._lock:
             try:
                 self._conn.close()
-            except Exception:
+            except sqlite3.Error:
                 pass

@@ -217,10 +217,12 @@ def test_a_marker_is_seen_when_its_folders_time_does_not_move(root):
     folder.mkdir()
     (folder / "dev.json").write_text("{}", encoding="utf-8")
     assert cfg.get_env_value("MH2_KEY") == "from-the-ops-home"
+    pending = folder / "ops.seed"
+    pending.write_text("{}", encoding="utf-8")
     before = os.stat(folder)
     marker = folder / "ops.json"
-    for change, expected in ((lambda: marker.write_text("{}", encoding="utf-8"), None),
-                             (marker.unlink, "from-the-ops-home")):
+    for change, expected in ((lambda: pending.rename(marker), None),
+                             (lambda: marker.rename(pending), "from-the-ops-home")):
         change()
         os.utime(folder, ns=(before.st_atime_ns, before.st_mtime_ns))
         after = os.stat(folder)

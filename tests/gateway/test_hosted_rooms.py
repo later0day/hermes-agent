@@ -1093,18 +1093,18 @@ def test_policy_sync_cannot_recreate_projection_after_room_pruning(
         now=11,
     )
     checkpoint = HostedRoomPolicyCheckpoint(handle, placement="profile")
-    original_read = backend_rooms.read_events_page
+    original_write = handle.hosted_room_policy._files._hosted_write
 
-    def read_then_prune(*args, **kwargs):
-        page = original_read(*args, **kwargs)
-        _disband(handle, room_id="room-1", now=20)
-        rooms.prune_disbanded_rooms(
-            handle, placement="profile",
-            now=20 + rooms.DISBANDED_ROOM_RETENTION_SECONDS + 1,
-        )
-        return page
+    def prune_before_apply(placement, fn, *, immediate):
+        if fn.__name__ == "_apply":
+            _disband(handle, room_id="room-1", now=20)
+            rooms.prune_disbanded_rooms(
+                handle, placement="profile",
+                now=20 + rooms.DISBANDED_ROOM_RETENTION_SECONDS + 1,
+            )
+        return original_write(placement, fn, immediate=immediate)
 
-    monkeypatch.setattr(backend_rooms, "read_events_page", read_then_prune)
+    monkeypatch.setattr(handle.hosted_room_policy._files, "_hosted_write", prune_before_apply)
     with pytest.raises(RoomNotFoundError, match="not found"):
         checkpoint.sync(room_id="room-1", latest_seq=1)
     with sqlite3.connect(db) as conn:

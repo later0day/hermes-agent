@@ -115,6 +115,7 @@ vi.mock("@/lib/api", () => ({
   buildWsUrl: apiMocks.buildWsUrl,
   setManagementProfile: vi.fn(),
 }));
+vi.mock("@/lib/api-profiles", () => ({ profilesApi: apiMocks }));
 
 import { ProfileProvider } from "@/contexts/ProfileProvider";
 import ChatPage from "./ChatPage";

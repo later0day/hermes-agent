@@ -21,6 +21,9 @@ from gateway.inbound_reply_context import record_cron_delivery, recording_cron_d
 from gateway.outbound.targets import unknown_platform_error
 from gateway.session_context import mask_session_context
 from cron import inbox as _inbox
+from cron.scheduler_delivery_origin import (
+    _NON_PUSH_ORIGIN_PLATFORMS, _origin_thread_is, _resolve_origin, _target_matches_origin,
+)
 
 
 # Log-record parity with the origin module.
@@ -32,11 +35,6 @@ logger = logging.getLogger("cron.scheduler")
 # platforms that deliver only to their config.yaml ``home_channel`` (WeCom callback); ``webhook`` is
 # core-only and has neither.
 _KNOWN_DELIVERY_PLATFORMS = frozenset({"webhook"})
-
-# Gateway platforms whose adapter declares ``supports_async_delivery = False`` (request/response
-# only, ``send()`` is a stub) — a cron report can never reach them, so they are never a
-# deliver=origin destination.
-_NON_PUSH_ORIGIN_PLATFORMS = frozenset({"api_server"})
 
 # Home-target platforms tried first, in this order, by ``deliver=origin`` with no origin (first
 # platform with a home chat wins) and ``deliver=all``; their env var is the plugin's
@@ -83,32 +81,6 @@ def _fresh_thread_overrides_origin_topic(pconfig) -> bool:
     return False
 
 
-def _origin_thread_is(job: dict, thread_id) -> bool:
-    """Whether ``thread_id`` is the thread/topic recorded on the job's own origin."""
-    origin_thread = (_resolve_origin(job) or {}).get("thread_id")
-    return origin_thread is not None and str(origin_thread) == str(thread_id)
-
-
-def _resolve_origin(job: dict) -> Optional[dict]:
-    """Extract origin info from a job. Non-dict origins (provenance strings, hand-edited
-    jobs.json) are treated as missing — otherwise every fire crashed on ``origin.get``.
-
-    Without this guard, a job tagged with e.g. ``"combined-digest-replaces-x-and-y"`` crashed every fire
-    attempt with ``'str' object has no attribute 'get'`` — ``mark_job_run`` recorded the failure, but the
-    next tick re-loaded the same poisoned origin and crashed identically until the field was patched
-    manually (#18722).
-    """
-    origin = job.get("origin")
-    if isinstance(origin, dict) and origin.get("platform") and origin.get("chat_id"):
-        # Jobs stamped before non-push origins stopped being captured (#69304): the api_server
-        # adapter's send() is a stub, so honouring this origin fails every fire with
-        # last_status=ok. Treat it as missing so deliver=origin takes the home-channel fallback.
-        if str(origin["platform"]).lower() in _NON_PUSH_ORIGIN_PLATFORMS:
-            return None
-        return origin
-    return None
-
-
 def _cron_mirror_delivery_enabled(job: dict, cfg: Optional[dict] = None) -> bool:
     """Whether a cron delivery is also mirrored into the target chat's session transcript.
 
@@ -126,21 +98,6 @@ def _cron_mirror_delivery_enabled(job: dict, cfg: Optional[dict] = None) -> bool
         return bool((cfg.get("cron", {}) or {}).get("mirror_delivery", False))
     except Exception:
         return False
-
-
-def _target_matches_origin(origin: dict, platform_name: str, chat_id: str,
-                           thread_id: Optional[str]) -> bool:
-    """True when a delivery target is the job's own origin conversation. A pinned origin
-    thread_id must match — a target without it is a different lane. Mirror eligibility for
-    non-origin targets is decided by ``_target_mirror_eligible``."""
-    if (
-        not origin
-        or str(origin.get("platform", "")).lower() != str(platform_name).lower()
-        or str(origin.get("chat_id", "")) != str(chat_id)
-    ):
-        return False
-    origin_thread = origin.get("thread_id")
-    return origin_thread is None or str(origin_thread) == str(thread_id or "")
 
 
 # Provenance rank for the dedup OR-merge in _resolve_delivery_targets (higher = stronger mirror
@@ -1628,7 +1585,11 @@ def _deliver_standalone(
             except RuntimeError as exc:
                 result, err = None, f"DingTalk session_webhook send failed: {exc}"
             if err is not None or not result or result.get("error"):
-                webhook_error = err or result.get("error") or "unknown"
+                if err is not None:
+                    webhook_error = err
+                else:
+                    assert result is not None
+                    webhook_error = result.get("error") or "unknown"
                 target_errors.append(
                     f"DingTalk session_webhook delivery to {t.where} failed: {webhook_error}")
                 result, err = _standalone_send(t, content, media_files)

@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { usePageHeader } from "@/contexts/usePageHeader";
 import { cn } from "@/lib/utils";
+import { HERMES_BASE_PATH } from "@/lib/api";
 import { PluginSlot } from "@/plugins";
 
 export const HERMES_DOCS_URL = "https://hermes-agent.nousresearch.com/docs/";
@@ -46,7 +47,7 @@ export default function DocsPage() {
       <PluginSlot name="docs:top" />
       <iframe
         title={t.app.nav.documentation}
-        src={HERMES_DOCS_URL}
+        src={`${HERMES_BASE_PATH}/documentation/`}
         className={cn(
           "min-h-0 w-full min-w-0 flex-1",
           "rounded-sm border border-current/20",

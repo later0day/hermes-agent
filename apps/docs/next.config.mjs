@@ -8,7 +8,7 @@ const withMDX = createMDX();
 export default withMDX({
   output: 'export',
   agentRules: false,
-  basePath: '/docs',
+  basePath: process.env.HERMES_DOCS_BASE_PATH || '/docs',
   trailingSlash: false,
   images: { unoptimized: true },
   reactStrictMode: true,

@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -28,6 +29,38 @@ agent = _base.agent
 _mock_plugin_discovery = _base._mock_plugin_discovery
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_optional_mcp_raw_name_capability(monkeypatch, available):
+    import sys
+    from types import ModuleType
+    from agent.tool_executor import _mcp_tool_matches_raw_name
+
+    manager = ModuleType("tools.mcp.manager") if available else None
+    if available:
+        manager.mcp_tool_matches_raw_name = lambda name, raw: name == f"mcp__demo__{raw}"
+    monkeypatch.setitem(sys.modules, "tools.mcp.manager", manager)
+
+    assert _mcp_tool_matches_raw_name("mcp__demo__list", "list") is available
+    assert _mcp_tool_matches_raw_name("mcp__demo__list", "write") is False
+
+
+@pytest.mark.parametrize("error_type", [ImportError, RuntimeError])
+def test_optional_mcp_raw_name_helper_errors_propagate(monkeypatch, error_type):
+    import sys
+    from types import ModuleType
+    from agent.tool_executor import _mcp_tool_matches_raw_name
+
+    manager = ModuleType("tools.mcp.manager")
+
+    def fail(name, raw):
+        raise error_type("MCP helper failed")
+
+    manager.mcp_tool_matches_raw_name = fail
+    monkeypatch.setitem(sys.modules, "tools.mcp.manager", manager)
+    with pytest.raises(error_type, match="MCP helper failed"):
+        _mcp_tool_matches_raw_name("mcp__demo__list", "list")
+
+
 class TestExecuteToolCalls:
     def test_single_tool_executed(self, agent):
         tc = _mock_tool_call(name="web_search", arguments='{"q":"test"}', call_id="c1")
@@ -47,17 +80,17 @@ class TestExecuteToolCalls:
 
     def test_sequential_tool_calls_run_without_delay(self, agent):
         """Two sequential tool calls execute back-to-back with no sleep between them."""
-        tc1 = _mock_tool_call(name="web_search", arguments="{}", call_id="c1")
-        tc2 = _mock_tool_call(name="web_search", arguments="{}", call_id="c2")
+        tc1 = _mock_tool_call(name="web_search", arguments='{"q":"first"}', call_id="c1")
+        tc2 = _mock_tool_call(name="web_search", arguments='{"q":"second"}', call_id="c2")
         mock_msg = _mock_assistant_msg(content="", tool_calls=[tc1, tc2])
         messages = []
         with (
             patch("tools.calls.handle_function_call", return_value="ok") as mock_hfc,
-            patch("agent.tool_executor.time.sleep") as mock_sleep,
+            patch("agent.tool_executor.time", wraps=time) as mock_time,
         ):
             agent._execute_tool_calls_sequential(mock_msg, messages, "task-1")
         assert mock_hfc.call_count == 2
-        mock_sleep.assert_not_called()
+        mock_time.sleep.assert_not_called()
         tool_results = [m for m in messages if m["role"] == "tool"]
         assert [m["tool_call_id"] for m in tool_results] == ["c1", "c2"]
 

@@ -25,6 +25,154 @@ def test_memory_review_verbs_are_local_session_controls():
     assert command_verdict('memory', 'search user') == 'refused'
 
 
+@pytest.mark.parametrize(('name', 'arg', 'expected'), [
+    ('agent', '', 'read'),
+    ('agent', 'status', 'refused'),
+    ('agent', '"list"', 'refused'),
+    ('agent', 'status "unfinished', 'refused'),
+    ('agent', 'use other', 'refused'),
+    ('agent', '"use" other', 'refused'),
+    ('agent', 'verbose', 'refused'),
+    ('agent', 'create other', 'refused'),
+    ('agent', 'delete other', 'refused'),
+    ('agent', 'webhook https://example.invalid', 'refused'),
+    ('room', '', 'read'),
+    ('room', 'list', 'refused'),
+    ('room', '"show" room-1', 'refused'),
+    ('room', 'show room-1 "unfinished', 'refused'),
+    ('room', 'create team', 'refused'),
+    ('room', '"mirror" room-1', 'refused'),
+    ('room', 'unmirror room-1', 'refused'),
+    ('room', 'add room-1 other', 'refused'),
+    ('room', 'remove room-1 other', 'refused'),
+    ('room', 'disband room-1', 'refused'),
+    ('room', 'task add room-1 task', 'refused'),
+    ('room', 'plan team', 'refused'),
+    ('room', 'confirm team', 'refused'),
+    ('agent', ' \t ', 'read'),
+    ('room', ' \t ', 'read'),
+    ('agent', '""', 'refused'),
+    ('room', '""', 'refused'),
+    ('agent', '"', 'refused'),
+    ('room', '"', 'refused'),
+    ('agent', 'unknown', 'refused'),
+    ('room', 'unknown', 'refused'),
+])
+def test_agent_and_room_local_reads_admit_only_bare_usage(name, arg, expected):
+    from gateway.session_commands import command_verdict
+
+    assert command_verdict(name, arg) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('arg', ['', 'status', '"status"', 'status "unfinished'])
+async def test_messaging_agent_status_and_bare_room_handlers_keep_their_replies(arg):
+    from types import SimpleNamespace
+
+    from gateway.config import Platform
+    from gateway.platforms.base import MessageEvent
+    from gateway.session import SessionSource
+    from gateway.slash_commands_agent import GatewayAgentCommandsMixin
+    from gateway.slash_commands_room import GatewayRoomCommandsMixin
+
+    # Direct messaging dispatch is not evidence of admission through the local RPC boundary.
+    source = SessionSource(platform=Platform.TELEGRAM, chat_id='messaging-read', user_id='owner')
+    runner = GatewayAgentCommandsMixin()
+    runner.config = SimpleNamespace(multiplex_profiles=True)
+    runner._source_agent_binding_store = object()
+    runner._binding_profile_for_source = lambda _source: None
+    runner._profile_name_for_source = lambda _source: 'read-profile'
+    reply = await runner._handle_agent_command(MessageEvent(text='/agent ' + arg, source=source))
+    if arg:
+        assert reply == 'No dynamic binding. Effective profile: `read-profile`.'
+    else:
+        assert reply.startswith('Usage: /agent ')
+    room_reply = await GatewayRoomCommandsMixin()._handle_room_command(MessageEvent(text='/room', source=source))
+    assert '/room' in room_reply and 'list' in room_reply and 'show' in room_reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('text', ['/agent', '/agent ', '/agent \t\n'])
+@pytest.mark.parametrize('store_attribute', [False, True], ids=['absent-store', 'none-store'])
+async def test_bare_agent_usage_never_constructs_a_binding_store(tmp_path, monkeypatch, text, store_attribute):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from gateway.config import Platform
+    from gateway.platforms.base import MessageEvent
+    from gateway.session import SessionSource
+    from gateway.slash_commands_agent import GatewayAgentCommandsMixin
+
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path / 'state'))
+    constructor = Mock(side_effect=AssertionError('bare usage must not construct a binding store'))
+    monkeypatch.setattr('gateway.source_agent_binding.SourceAgentBindingStore', constructor)
+    runner = GatewayAgentCommandsMixin()
+    runner.config = SimpleNamespace(multiplex_profiles=True)
+    if store_attribute:
+        runner._source_agent_binding_store = None
+    source = SessionSource(platform=Platform.LOCAL, chat_id='bare-usage', user_id='owner')
+    reply = await runner._handle_agent_command(MessageEvent(text=text, source=source))
+    assert reply.startswith('Usage: /agent ')
+    constructor.assert_not_called()
+    assert getattr(runner, '_source_agent_binding_store', None) is None
+    assert not (tmp_path / 'state').exists()
+
+
+def _install_messaging_read_guards(receipt):
+    """Child-only guards: keep canonical gateway.run and real handlers, forbid messaging state."""
+    from contextlib import ExitStack
+    import ipaddress
+    import socket
+    from unittest.mock import patch
+
+    def local_host(host):
+        return host in (None, '', 'localhost') or ipaddress.ip_address(host).is_loopback
+
+    getaddrinfo, connect = socket.getaddrinfo, socket.socket.connect
+
+    def loopback_addresses(host, *args, **kwargs):
+        assert local_host(host), 'non-loopback DNS forbidden in the read-command probe'
+        return getaddrinfo(host, *args, **kwargs)
+
+    def loopback_connect(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            assert local_host(address[0]), 'non-loopback connection forbidden in the read-command probe'
+        return connect(sock, address)
+
+    socket.getaddrinfo = loopback_addresses
+    socket.socket.connect = loopback_connect
+
+    from gateway.slash_commands_agent import GatewayAgentCommandsMixin
+    from gateway.slash_commands_room import GatewayRoomCommandsMixin
+
+    def record(kind, value):
+        with Path(receipt).open('a') as stream:
+            stream.write(json.dumps({'kind': kind, 'value': value, 'process': os.getpid()}) + '\n')
+
+    def forbidden(*args, **kwargs):
+        record('access', 'binding/profile/room state')
+        raise AssertionError('local usage must not access messaging state')
+
+    def guarded(handler):
+        async def usage_only(self, event):
+            record('handler', event.text)
+            assert len((event.text or '').split()) == 1, 'nonempty local command reached messaging handler'
+            with ExitStack() as stack:
+                for target in ('gateway.source_agent_binding.SourceAgentBindingStore',
+                               'hermes_cli.profiles.list_profiles', 'hermes_cli.profiles.read_profile_meta',
+                               'gateway.hosted_rooms.list_rooms', 'gateway.hosted_rooms.room_state'):
+                    stack.enter_context(patch(target, side_effect=forbidden))
+                stack.enter_context(patch.object(self, '_binding_profile_for_source', side_effect=forbidden))
+                stack.enter_context(patch.object(self, '_run_room_action', side_effect=forbidden))
+                return await handler(self, event)
+        return usage_only
+
+    GatewayAgentCommandsMixin._handle_agent_command = guarded(GatewayAgentCommandsMixin._handle_agent_command)
+    GatewayRoomCommandsMixin._handle_room_command = guarded(GatewayRoomCommandsMixin._handle_room_command)
+    record('installed', 'canonical gateway.run guards')
+
+
 @pytest.mark.platforms("linux")
 def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tmp_path):
     root = Path(__file__).resolve().parents[2]
@@ -45,10 +193,24 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
                          'model': {'provider': 'custom', 'default': 'reads-model', 'base_url': url},
                          'auxiliary': {'title_generation': {'enabled': False}}})
     (home / 'config.yaml').write_text(config)
+    # sitecustomize installs observable guards in the real -m gateway.run child, not a fake RPC runner.
+    guards = tmp_path / 'guards'
+    guards.mkdir()
+    receipt = tmp_path / 'messaging-access.jsonl'
+    (guards / 'sitecustomize.py').write_text(
+        'from tests.gateway.test_session_read_commands import _install_messaging_read_guards\n'
+        f'_install_messaging_read_guards({str(receipt)!r})\n')
     env = child_env()
-    env.update(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home), PYTHONPATH=str(root),
+    env.update(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home),
+               PYTHONPATH=os.pathsep.join((str(guards), str(root))),
                OPENAI_API_KEY='loopback-only', OPENAI_BASE_URL=url, PYTHONUNBUFFERED='1')
     out = {}
+    messaging_commands = [(name, arg) for name, verbs in (('agent', ('status', 'list')),
+                                                        ('room', ('list', 'show room-1')))
+                          for verb in verbs
+                          for arg in (verb, '"' + verb.split()[0] + '"' + verb[len(verb.split()[0]):],
+                                      verb + ' "unfinished')]
+    messaging_commands.extend((name, arg) for name in ('agent', 'room') for arg in ('""', '"'))
 
     async def probe(desc):
         async with websocket(home, desc) as ws:
@@ -76,6 +238,12 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
                 out[command] = reply.get('result', {}).get('output') or reply.get('error', {}).get('message')
             dispatched = await rpc(ws, 'command.dispatch', session_id=sid, name='profile', arg='')
             out['dispatch profile'] = dispatched['result']['output']
+            for name, arg in [(name, '') for name in ('agent', 'room')] + messaging_commands:
+                command = name + (' ' + arg if arg else '')
+                for method in ('slash.exec', 'command.dispatch'):
+                    params = {'command': command} if method == 'slash.exec' else {'name': name, 'arg': arg}
+                    reply = await rpc(ws, method, session_id=sid, **params)
+                    out[method, command] = reply.get('result', {}).get('output') or reply.get('error', {}).get('message')
     try:
         with daemon(root, home, env, barrier=False) as (proc, desc):
             asyncio.run(probe(desc))
@@ -111,5 +279,24 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
     for command in ('usage reset', 'kanban create x', 'suggestions catalog',
                     'agents', 'resume', 'platforms pause telegram'):
         assert out[command] == 'unsupported_command', (command, out[command])
+    for method in ('slash.exec', 'command.dispatch'):
+        assert out[method, 'agent'].startswith('Usage: /agent '), out[method, 'agent']
+        assert '/room' in out[method, 'room'] and 'list' in out[method, 'room'] and 'show' in out[method, 'room']
+        for name, arg in messaging_commands:
+            command = name + ' ' + arg
+            assert out[method, command] == 'unsupported_command', (method, command, out[method, command])
+    accesses = [json.loads(line) for line in receipt.read_text().splitlines()]
+    processes = {row['process'] for row in accesses}
+    for process in processes:
+        process_rows = [row for row in accesses if row['process'] == process]
+        assert sum(row['kind'] == 'installed' for row in process_rows) == 1, process_rows
+    handler_processes = {row['process'] for row in accesses if row['kind'] == 'handler'}
+    assert len(handler_processes) == 1, accesses
+    handler_process = handler_processes.pop()
+    handler_accesses = [{'kind': row['kind'], 'value': row['value']} for row in accesses
+                        if row['process'] == handler_process]
+    assert handler_accesses == [{'kind': 'installed', 'value': 'canonical gateway.run guards'},
+                                *({'kind': 'handler', 'value': text}
+                                  for text in ('/agent', '/agent', '/room', '/room'))], handler_accesses
     assert (home / 'config.yaml').read_text() == config
     assert not os.path.exists(home / 'cron' / 'jobs.json') or 'catalog' not in (home / 'cron' / 'jobs.json').read_text()

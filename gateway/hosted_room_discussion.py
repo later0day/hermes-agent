@@ -1105,6 +1105,7 @@ def plan_next_task(
     if routed is router.ROUTE_PENDING:
         # The router's answer is recorded as ``room.routed`` before any turn is planned, so replay never re-asks.
         return decide("route", "router_pending")
+    assert routed is None or isinstance(routed, tuple)
     if (lead_round := _lead_round(room, discussion, validated, context)) is not None and lead_round.task:
         return decide("task", "lead_routing", task=lead_round.task)
     # The lead's routing receipt is not its round-0 turn: a lead that gave the message to itself still answers.
@@ -1132,7 +1133,7 @@ def plan_next_task(
         # in_progress); ordinary user ingress always enters through the decider.
         text = (str(discussion.payload["text"]),)
         if round_index == 0:
-            responders = (
+            responders: Sequence[DiscussionMember] = (
                 ((task_dag_owner,) if task_dag_owner is not None else ())
                 if task_dag_anchor and task_dag_assignment
                 else resolve_mentions(text, room.members, default_all=False) if task_dag_anchor

@@ -55,6 +55,24 @@ async function renderMemory(view: "edit" | "preview" | "split") {
 }
 
 describe("MemoryPage", () => {
+  it("shows the empty whole-document preview after clearing SOUL.md", async () => {
+    const page = await renderMemory("split");
+    const soulTab = [...page.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((tab) => tab.textContent === "SOUL.md")!;
+    await act(async () => soulTab.click());
+    const panel = page.querySelector("#memory-panel-SOUL\\.md")!;
+    const area = panel.querySelector<HTMLTextAreaElement>("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(area, "");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(panel.querySelector(".memory-prose")).toBeNull();
+    expect(panel.querySelector("[data-memory-entry]")).toBeNull();
+    expect(panel.textContent).toContain("(empty)");
+    expect(panel.textContent).toContain("Unsaved changes");
+  });
+
   it("shows usage against the profile's limit, warns near it, and previews one card per entry", async () => {
     const page = await renderMemory("preview");
     // "first *note*" (12) + "\n§\n" (3) + "SELECT * FROM t; COUNT(*) works" (31) = 46 of 40: over the limit

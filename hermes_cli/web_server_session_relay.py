@@ -84,11 +84,13 @@ def _relay_wanted(app: Any) -> bool:
 
 
 def hosted_rooms_on_gateway(app: Any) -> bool:
-    """Whether this process leaves hosted Bot rooms to the gateway: the relay will run here, so every
-    ``/api/ws`` socket (hosted-room ones included) reaches the gateway, which runs its own
-    ``HostedRoomService``. Not on an attach-only host, where no gateway may run and this process is
-    then the only owner, as on main."""
-    return _relay_wanted(app) and attach_only_reason() is None
+    """Whether relayed sessions and an explicit handoff leave hosted Bot rooms to the gateway.
+
+    Session relay alone does not move Rooms ownership: without ``hosted_rooms.gateway_handoff`` this
+    process keeps driving the dashboard's ``HostedRoomService`` on ``shared-state.db``. An attach-only
+    host also keeps it, since no gateway may be started here."""
+    from gateway.hosted_rooms_gateway_import import handoff_enabled
+    return _relay_wanted(app) and attach_only_reason() is None and handoff_enabled()
 
 
 def start_session_relay(app: Any) -> SessionRelay | None:

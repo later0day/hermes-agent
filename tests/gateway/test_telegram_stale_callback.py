@@ -127,7 +127,7 @@ class TestExpiredCallbackAnswer:
     async def test_other_answer_errors_still_raise(self):
         adapter = _adapter()
         adapter._model_picker_state["12345"] = _picker_state()
-        query = _RefusingQuery(EDIT_GONE)
+        query = _RefusingQuery(EDIT_GONE.removeprefix("Bad Request: "))
 
         with pytest.raises(Exception, match="message to edit not found"):
             await adapter._handle_model_picker_callback(query, "mc:0", "12345")

@@ -46,6 +46,10 @@ def _execute_code(task_id):
 @pytest.mark.platforms("posix")
 @pytest.mark.usefixtures("child_env")
 def test_tools_still_answer_after_the_directory_hermes_was_started_in_is_deleted(tmp_path, monkeypatch):
+    from tools import terminal_tool
+
+    # Keep the process cwd deleted across both dispatches so both fallback notices are exercised.
+    monkeypatch.setattr(terminal_tool, "_repair_deleted_cwd", lambda: None)
     launch = tmp_path / "launch-dir-gone"
     launch.mkdir()
     (tmp_path / "note.txt").write_text("kept")  # the fixture's HOME is tmp_path

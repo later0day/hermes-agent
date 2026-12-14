@@ -11,9 +11,8 @@ import { memoryApi, type MemoryPageDoc } from "@/lib/api-memory";
 import { loadErrorCopy } from "@/lib/load-error-copy";
 import { memoryCharCount, splitMemoryEntries } from "@/lib/memory-markdown";
 import { readMemoryDraft, writeMemoryDraft } from "@/lib/memory-draft";
-import { MemoryEntryList } from "@/components/memory/MemoryEntryList";
+import { MemoryDocumentPreview } from "@/components/memory/MemoryEntryList";
 import { MemoryUsageBar } from "@/components/memory/MemoryUsageBar";
-import { Markdown } from "@/components/Markdown";
 import { MemoryViewToggle, type MemoryView } from "@/components/memory/MemoryViewToggle";
 import { MemoryDocTabs } from "@/components/memory/MemoryDocTabs";
 import { useSplitScrollSync } from "@/hooks/useSplitScrollSync";
@@ -258,14 +257,8 @@ function MemoryEditor({
     </div>
   );
   const preview = (
-    <div ref={previewRef} className={cn(view === "split" && "h-[65vh] min-h-[360px] overflow-y-auto pr-1")}>
-      {soul ? (
-        text ? <div className="memory-prose px-3 py-2"><Markdown content={text} /></div>
-          : <p className="px-1 py-2 text-sm text-muted-foreground">{copy.emptyLabel}</p>
-      ) : (
-        <MemoryEntryList entries={entries} emptyLabel={copy.emptyLabel} charsLabel={ui.entryChars} />
-      )}
-    </div>
+    <MemoryDocumentPreview previewRef={previewRef} split={view === "split"} soul={soul}
+      text={text} entries={entries} emptyLabel={copy.emptyLabel} charsLabel={ui.entryChars} />
   );
 
   return (

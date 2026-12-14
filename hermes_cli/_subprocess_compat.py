@@ -1286,7 +1286,7 @@ def bounded_probe_run(
         else:
             # Windows: contain the probe in a Job Object so no launcher or helper can escape it.
             from hermes_cli.local_runtime.processes import spawn_server
-            proc, job = spawn_server(list(argv), **probe_kwargs)
+            proc, job = spawn_server(list(argv), owned=False, **probe_kwargs)
     except Exception:
         if raise_on_spawn_failure:
             raise

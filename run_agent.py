@@ -32,7 +32,7 @@ import time
 import threading
 import uuid
 import warnings
-from typing import List, Dict, Any, Optional, Callable
+from typing import TYPE_CHECKING, List, Dict, Any, Optional, Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -141,6 +141,9 @@ from hermes_cli.observability.shared_metrics_harness import record_guardrail_dec
 from utils import base_url_host_matches, base_url_hostname, env_float
 
 
+if TYPE_CHECKING:
+    from agent.tool_guardrails import ToolCallGuardrailController
+
 _MAX_TOOL_WORKERS = 8
 
 
@@ -219,6 +222,9 @@ class AIAgent(
     SessionPersistenceMixin, CompressionFacadeMixin, TurnFacadeMixin, VisionMessagePrepMixin, ReasoningParamsMixin,
 ):
     """AI Agent with tool calling capabilities."""
+
+    if TYPE_CHECKING:
+        _tool_guardrails: ToolCallGuardrailController
 
     _TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER = (
         "[hermes-agent: tool call arguments were corrupted in this session and "

@@ -124,6 +124,11 @@ def _enter_code_page(seen):
             patch.object(browser_vault_tool, "_eval_js_secret", side_effect=fake_secret))
 
 
+def _open_vault_modal(view, interaction):
+    callback = getattr(view.enter_code, "callback", None)
+    return callback(interaction) if callback is not None else view.enter_code(interaction, None)
+
+
 def test_author_enters_the_code_through_the_modal_and_it_is_never_posted_or_logged(loop, caplog):
     from gateway.session_vault_prompt import vault_prompt_scope
     from tools import browser_vault_tool
@@ -143,10 +148,14 @@ def test_author_enters_the_code_through_the_modal_and_it_is_never_posted_or_logg
     assert "login.example.com" in channel.send.call_args.kwargs["content"]
 
     click = _interaction(AUTHOR)
-    _run(loop, view.enter_code(click, None))
+    _run(loop, _open_vault_modal(view, click))
     modal = click.response.send_modal.call_args.args[0]
-    modal.code.value = f" {CODE} "
     submit = _interaction(AUTHOR)
+    refresh_state = getattr(modal.code, "_refresh_state", None)
+    if refresh_state is None:
+        modal.code.value = f" {CODE} "
+    else:
+        refresh_state(submit, {"value": f" {CODE} "})
     _run(loop, modal.on_submit(submit))
     worker.join(10)
 
@@ -166,7 +175,7 @@ def test_another_allowlisted_user_cannot_open_or_submit_the_modal(loop):
     view = _sent_view(channel)
 
     stranger = _interaction(OTHER)
-    _run(loop, view.enter_code(stranger, None))
+    _run(loop, _open_vault_modal(view, stranger))
     stranger.response.send_modal.assert_not_awaited()
     assert stranger.response.send_message.call_args.kwargs["ephemeral"] is True
     forged = _interaction(OTHER)

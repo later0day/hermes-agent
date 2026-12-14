@@ -90,7 +90,9 @@ describe('New agent handoff', () => {
     fireEvent.change(nameInput(), { target: { value: 'Inbox Triage' } })
     fireEvent.click(screen.getByRole('button', { name: translateBots('editor.createBot') }))
 
-    await waitFor(() => expect(mocks.createCanonicalChat).toHaveBeenCalledWith('inbox-triage', { kickoff: true }))
+    await waitFor(() =>
+      expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'inbox-triage' }), { kickoff: true })
+    )
     await waitFor(() =>
       expect(mocks.notify).toHaveBeenCalledWith({
         kind: 'success',

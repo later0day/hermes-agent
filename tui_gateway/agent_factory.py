@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
 from tui_gateway import user_device_sidecar
 from tui_gateway.transport import current_transport
 
 from .method_ctx import bind_module
+from .session_workdir import _session_source
+from .store_handles import _persistence_beside
+
+logger = logging.getLogger(__name__)
+
 
 def _env_model_seed() -> str:
     """The launch-scoped model seed (``hermes --tui -m``, hosted provisioning); "" when unset."""
@@ -667,15 +675,18 @@ def _room_session_title(session: dict) -> str:
     if not (key := session.get("session_key")):
         return ""
     if not (profile_home := session.get("profile_home")):
-        db = _get_db()
-        return str(((db.get_session(key) if db is not None else None) or {}).get("title") or "")
-    from hermes_state_registry import acquire, release_or_close
+        from tui_gateway.server import _get_db
 
-    db = acquire(Path(profile_home) / "state.db")
-    try:
-        return str((db.get_session(key) or {}).get("title") or "")
-    finally:
-        release_or_close(db)
+        db = _get_db()
+        if db is None:
+            return ""
+        record = db.sessions.get(key)
+        return str((record.as_session_row() if record is not None else {}).get("title") or "")
+    from persistence_assembly import open_persistence, profile_scope
+
+    with open_persistence(profile_scope(home=Path(profile_home))) as db:
+        record = db.sessions.get(key)
+        return str((record.as_session_row() if record is not None else {}).get("title") or "")
 
 def _room_decider_toolset_filter(
     session: dict | None, base_toolsets: list[str] | None, *, persistence=None, placement="shared",
@@ -714,6 +725,7 @@ def _room_decider_toolset_filter(
     try:
         from gateway.hosted_rooms import room_state
         from hermes_constants import profile_name_for_home
+        from tui_gateway.server import _current_profile_name
 
         # profile_name_for_home maps the default home to "default" (its basename is ".hermes").
         profile_name = profile_name_for_home(session.get("profile_home")) or _current_profile_name()
@@ -749,6 +761,7 @@ def _make_agent(
         return synthetic
     from agent.onboarding_session import onboarding_toolsets
     from run_agent import AIAgent
+    from tui_gateway.server import _get_db
     # MCP discovery runs in a daemon thread (a dead server can't freeze the shell); the agent snapshots its tool
     # list once, so briefly wait for in-flight discovery. Dashboard /api/ws uses mcp_startup; TUI stdio uses entry.
     for _mod in ("hermes_cli.mcp_startup", "tui_gateway.entry"):

@@ -36,10 +36,14 @@ import threading
 import time
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from gateway.run_shutdown import _log_suppressed
 from hermes_cli.profile_env import invalidate_env_file_cache, load_env_file
+
+if TYPE_CHECKING:
+    from gateway.config import Platform
+    from gateway.platforms.base import BasePlatformAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -360,6 +364,9 @@ class PlatformChangeLedger:
 
 class GatewayPlatformReconcileMixin:
     """Per-profile platform adapter reconcile (primary and multiplexed secondaries)."""
+
+    if TYPE_CHECKING:
+        adapters: dict[Platform, BasePlatformAdapter]
 
     _primary_platform_signature: Optional[tuple] = None
     _primary_platform_plan: Optional[PlatformPlan] = None

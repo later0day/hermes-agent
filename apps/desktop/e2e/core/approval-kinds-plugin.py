@@ -2,9 +2,9 @@
 
 import json
 
-from tools import approval as _approval
-from tools.approval_context import get_current_session_key
-from tools.approval_gateway_wait import _await_gateway_decision
+from approval import gate as _approval
+from approval.context import get_current_session_key
+from approval.gateway_wait import _await_gateway_decision
 
 
 def request_approval(args, **_kwargs):

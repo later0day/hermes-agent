@@ -66,6 +66,7 @@ async def _restarted_api_runs(tmp_path, monkeypatch, *, idempotent=True):
         session_store=store,
         _draining=False,
         _handle_message=answer,
+        _persist_active_agents=lambda: None,
         persistence=open_persistence(profile_scope(home=tmp_path)),
     )
     db = runner.persistence

@@ -39,6 +39,7 @@ vi.mock("@/lib/api", () => ({
   setManagementProfile: vi.fn(),
   getManagementProfile: vi.fn(() => ""),
 }));
+vi.mock("@/lib/api-profiles", () => ({ profilesApi: apiMocks }));
 vi.mock("@/components/PlatformsCard", () => ({ PlatformsCard: () => null }));
 // Passthrough so transcript assertions can see exactly what text the
 // Markdown path would put in the DOM (React escapes it, like production).

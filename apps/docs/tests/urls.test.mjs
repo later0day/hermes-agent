@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { localizedHref, publicHref, canonicalUrl, splitLocalePath, MARKETPLACE_URL } from '../src/lib/urls.ts';
 
@@ -32,6 +33,43 @@ test('locale parsing respects path segments, queries and the base path', () => {
   assert.deepEqual(splitLocalePath('/docs/zh-Hans/user-guide/cli?x=1#setup'), { locale: 'zh-Hans', path: '/user-guide/cli?x=1#setup' });
   assert.deepEqual(splitLocalePath('/docs/zh-Hans-extra'), { locale: 'en', path: '/zh-Hans-extra' });
   assert.deepEqual(splitLocalePath('/docs'), { locale: 'en', path: '/' });
+});
+
+test('the embedded build uses its public mount while canonical and search inputs stay official', () => {
+  const source = `
+    import { publicHref, canonicalUrl, splitLocalePath } from './src/lib/urls.ts';
+    import { transformResultUrl } from './src/lib/search.ts';
+    import { pageOpenGraph, siteMetadata } from './src/lib/metadata-defaults.ts';
+    import { pageCardHref } from './src/lib/og-card.ts';
+    const actual = {
+      asset: publicHref('/api/model-catalog.json'),
+      officialAsset: publicHref('/docs/api/model-catalog.json'),
+      canonical: canonicalUrl('/zh-Hans/user-guide/cli'),
+      locale: splitLocalePath('/documentation/zh-Hans/user-guide/cli?x=1#setup'),
+      search: transformResultUrl('https://hermesagent.com/docs/user-guide/cli?x=1#setup'),
+      searchRoot: transformResultUrl('https://hermesagent.com/docs'),
+    };
+    const expected = {
+      asset: '/documentation/api/model-catalog.json',
+      officialAsset: '/documentation/api/model-catalog.json',
+      canonical: 'https://hermesagent.com/docs/zh-Hans/user-guide/cli',
+      locale: { locale: 'zh-Hans', path: '/user-guide/cli?x=1#setup' },
+      search: '/documentation/user-guide/cli?x=1#setup',
+      searchRoot: '/documentation',
+    };
+    assert.deepEqual(actual, expected);
+    const graph = pageOpenGraph();
+    assert.ok(graph.images[0].url.startsWith('/docs/'));
+    assert.ok(graph.videos[0].url.startsWith('https://hermesagent.com/docs/'));
+    assert.equal(pageCardHref('/user-guide/desktop', 'Desktop'), '/docs/og/user-guide/desktop/image.png');
+    assert.equal(siteMetadata('en').icons.icon, '/documentation/img/favicon.ico');
+  `;
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '--eval', source], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('the skills and plugins catalogs live on the marketplace, not under /docs', () => {

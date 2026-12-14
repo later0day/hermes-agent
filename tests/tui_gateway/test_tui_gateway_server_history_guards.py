@@ -9,7 +9,7 @@ from tests.tui_gateway import test_tui_gateway_server as _base
 from tests.tui_gateway.test_tui_gateway_server_rewind_and_profile_paths import _join_turn_thread
 
 _neuter_agent_prewarm_timer = _base._neuter_agent_prewarm_timer
-_reap_leaked_notification_pollers = _base._reap_leaked_notification_pollers
+_disable_background_notification_pollers = _base._disable_background_notification_pollers
 _ImmediateThread = _base._ImmediateThread
 _dispatch_sync = _base._dispatch_sync
 _route_store = _base._route_store

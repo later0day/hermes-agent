@@ -11,6 +11,10 @@ so these tests never hit a provider. We assert on:
 
 from __future__ import annotations
 
+import json
+import sys
+from unittest.mock import patch
+
 import pytest
 
 from gateway.agent_room_firsthop import (
@@ -129,6 +133,48 @@ def test_parse_malformed_json_falls_back_to_default():
     r2 = parse_first_hop("", NAMES, "customer_service")
     assert r2.members == ["customer_service"]
     assert r2.matched is False
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, AttributeError])
+def test_parse_unrelated_decoder_errors_propagate(error_type):
+    error = error_type("decoder programming error")
+    with patch("gateway.agent_room_firsthop.json.loads", side_effect=error):
+        with pytest.raises(error_type) as raised:
+            parse_first_hop('{"members":["finance"]}', NAMES, "customer_service")
+    assert raised.value is error
+
+
+@pytest.mark.parametrize(
+    "raw,error_type",
+    [
+        pytest.param('{"members":[}', json.JSONDecodeError, id="malformed"),
+        pytest.param(
+            # Python 3.14's native decoder guard is independent of the Python recursion limit.
+            '{"members":' + '[' * 100_000 + '"finance"' + ']' * 100_000 + '}',
+            RecursionError,
+            id="deep-nesting",
+        ),
+    ],
+)
+def test_parse_invalid_json_preserves_safe_fallback(raw, error_type):
+    with pytest.raises(error_type):
+        json.loads(raw)
+    result = parse_first_hop(raw, NAMES, "customer_service")
+    assert result == FirstHopResult(members=["customer_service"], matched=False, reason="")
+
+
+def test_parse_overlong_integer_preserves_safe_fallback():
+    previous_limit = sys.get_int_max_str_digits()
+    limit = sys.int_info.str_digits_check_threshold
+    raw = '{"members":["finance"],"reason":' + '9' * (limit + 1) + '}'
+    try:
+        sys.set_int_max_str_digits(limit)
+        with pytest.raises(ValueError):
+            json.loads(raw)
+        result = parse_first_hop(raw, NAMES, "customer_service")
+        assert result == FirstHopResult(members=["customer_service"], matched=False, reason="")
+    finally:
+        sys.set_int_max_str_digits(previous_limit)
 
 
 def test_parse_json_embedded_in_prose():

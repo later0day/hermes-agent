@@ -25,7 +25,6 @@ from hermes_cli._subprocess_compat import windows_hide_flags
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from hermes_cli.config import get_hermes_home
 from agent.redaction.exact_stream import ExactValueStreamScrubber
 
 from gateway.systemd_scope import (
@@ -48,12 +47,6 @@ from terminal_backends.process_registry_wait import ProcessLingerMixin, max_wait
 from tools.process_registry_stdin import send_pty_eof, write_pty
 
 logger = logging.getLogger(__name__)
-
-def _checkpoint_path() -> Path:
-    """Active profile's crash-recovery checkpoint file, resolved per call: the multiplexed gateway
-    serves every profile from one process, so an import-time path would pin every profile's
-    process checkpoint to the launch home."""
-    return get_hermes_home() / "processes.json"
 
 MAX_OUTPUT_CHARS = 200_000      # rolling output buffer
 FINISHED_TTL_SECONDS = 1800     # keep finished processes 30 minutes
@@ -105,8 +98,6 @@ SANDBOX_OWNER_ENV = "HERMES_BG_OWNER"
 def sandbox_owner_kill_command(session_key: str) -> str:
     """Shell that stops, inside a sandbox, every background job tagged with *session_key* (each job's
     whole process group). For callers whose registry no longer knows the jobs, e.g. after a restart."""
-    import shlex
-
     needle = shlex.quote(f"{SANDBOX_OWNER_ENV}={session_key}")
     return ("own=$(sed 's/.*) //' /proc/$$/stat 2>/dev/null | cut -d' ' -f3); "
             "for e in /proc/[0-9]*/environ; do p=${e#/proc/}; p=${p%/environ}; "
@@ -266,6 +257,14 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
     _SHELL_NOISE_SUBSTRINGS = (
         "no job control in this shell", "cannot set terminal process group",
         "tcsetattr: Inappropriate ioctl for device")
+
+    # Checkpoint schema belongs to the session model; persistence never imports this registry.
+    _checkpoint_fields = _CHECKPOINT_FIELDS
+    _checkpoint_defaults = _CHECKPOINT_DEFAULTS
+    _checkpoint_watcher_route_keys = _WATCHER_ROUTE_KEYS
+
+    def _checkpoint_session(self, **fields) -> ProcessSession:
+        return ProcessSession(**fields)
 
     # Class default so registries built via __new__ (tests) still restore on first drain.
     _completions_restored = False

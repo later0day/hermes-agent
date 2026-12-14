@@ -424,7 +424,6 @@
   "display.platforms.discord.streaming": "display",
   "display.platforms.slack.streaming": "display",
   "display.platforms.telegram.streaming": "display",
-  "display.platforms.wecom.streaming": "display",
   "display.reasoning_full": "display",
   "display.reasoning_style": "display",
   "display.resume_display": "display",

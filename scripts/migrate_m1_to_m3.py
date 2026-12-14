@@ -188,10 +188,12 @@ def migrate(
     )
     orphan_count = 0
     total_msgs = 0
-    obs_count = 0
-    mem_count = 0
-    tool_count = 0
-    user_count = 0
+    kind_counts = {
+        "observer": 0,
+        "member": 0,
+        "tool_result": 0,
+        "user": 0,
+    }
 
     # Open the target store only in write mode
     target_conn = None
@@ -235,20 +237,14 @@ def migrate(
                     if kind == "skip":
                         continue
                     total_msgs += 1
-                    if kind == "observer":
-                        obs_count += 1
-                    elif kind == "member":
-                        mem_count += 1
-                    elif kind == "tool_result":
-                        tool_count += 1
-                    elif kind == "user":
-                        user_count += 1
+                    kind_counts[kind] += 1
                 logger.info(
                     "[dry-run] room %s: %d sessions, %d messages classified",
                     room_id, len(sessions), sum(1 for _ in all_rows),
                 )
                 continue
 
+            assert target_conn is not None
             # Actual write path: clear this room's existing rows, then
             # re-insert everything in canonical order.
             target_conn.execute(
@@ -266,14 +262,7 @@ def migrate(
                     continue
                 seq += 1
                 total_msgs += 1
-                if kind == "observer":
-                    obs_count += 1
-                elif kind == "member":
-                    mem_count += 1
-                elif kind == "tool_result":
-                    tool_count += 1
-                elif kind == "user":
-                    user_count += 1
+                kind_counts[kind] += 1
                 target_conn.execute(
                     "INSERT INTO agent_room_messages "
                     "(room_id, sequence, sender_kind, sender_name, content, "
@@ -301,10 +290,10 @@ def migrate(
         rooms_skipped_no_data=counts.rooms_skipped_no_data,
         rooms_orphaned=orphan_count,
         messages_migrated=total_msgs,
-        observer_rows=obs_count,
-        member_rows=mem_count,
-        tool_result_rows=tool_count,
-        user_rows=user_count,
+        observer_rows=kind_counts["observer"],
+        member_rows=kind_counts["member"],
+        tool_result_rows=kind_counts["tool_result"],
+        user_rows=kind_counts["user"],
     )
 
 

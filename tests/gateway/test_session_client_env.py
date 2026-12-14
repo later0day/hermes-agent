@@ -21,6 +21,7 @@ async def _owner(home, monkeypatch):
     from gateway.session_authority import initialize_session_authority
     from gateway.session_controls import AuthorityConnection
     monkeypatch.setattr(run, '_hermes_home', home)
+    monkeypatch.setattr("terminal_backends.local._resolve_hermes_bin_dir", lambda: None)
     monkeypatch.setenv('HERMES_HOME', str(home))
     store = SessionStore(home / 'sessions', GatewayConfig())
     runner = SimpleNamespace(session_store=store, _session_db=store.persistence, adapters={}, _draining=False,

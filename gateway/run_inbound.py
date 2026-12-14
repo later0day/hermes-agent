@@ -8,7 +8,7 @@ so ``patch("gateway.run.X")`` keeps intercepting them at call time.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 import asyncio
 import concurrent.futures
 import dataclasses
@@ -25,17 +25,14 @@ from gateway.inbound_reply_context import reply_pointer
 from gateway.platforms.base_delivery_ledger import reply_is_private
 from gateway.platforms.event import MessageEvent, MessageType, clean_attachment_filename
 from gateway.run_busy import approval_input_words
-from gateway.run_inbound_media import record_vision_note, rehome_inbound_media
+from gateway.run_inbound_media import discord_triggering_note, record_vision_note, rehome_inbound_media
 from gateway.run_inbound_reaped import evict_if_reaped, evict_reaped_agent_off_loop, reaped_session_id
 from gateway.run_inbound_hooks import GatewayInboundHooksMixin
 from gateway.run_inbound_moa import GatewayInboundMoaMixin
 from gateway.run_inbound_transcription import GatewayInboundTranscriptionMixin
 from gateway.run_plugin_injection import GatewayPluginInjectionMixin
 from gateway.run_turn_setup_guard import cancel_preagent_setup, pending_setup_busy_notice
-from gateway.run_inbound_unauthorized import (
-    UnauthorizedOwnerNotifier, pairing_code_reply, pairing_profile_arg, pairing_rate_limited_reply,
-    unauthorized_owner_hint,
-)
+from gateway.run_inbound_unauthorized import GatewayInboundUnauthorizedMixin
 from gateway.session import SessionSource, build_session_context, label_shared_sender
 from gateway.turn_lease import TurnLeaseTimeoutError
 from hermes_cli.observability.shared_metrics_busy import (
@@ -55,78 +52,18 @@ _UNKNOWN_ATTACHMENT_NAME = "(original filename unknown)"
 
 
 class GatewayInboundMixin(
-    GatewayInboundHooksMixin, GatewayInboundTranscriptionMixin, GatewayPluginInjectionMixin, GatewayInboundMoaMixin,
+    GatewayInboundUnauthorizedMixin, GatewayInboundHooksMixin, GatewayInboundTranscriptionMixin,
+    GatewayPluginInjectionMixin, GatewayInboundMoaMixin,
 ):
     """Inbound message pipeline (_handle_message, text/media preparation, durable-turn markers, plugin injection) for GatewayRunner."""
 
-    async def _hm_offer_pairing_code(self, source: SessionSource) -> None:
-        """DM an unauthorized sender a pairing code (rate-limited; groups never reach here)."""
-        platform_name = source.platform.value if source.platform else "unknown"
-        pairing_store = self._pairing_store_for(source)
-        if pairing_store is None:
-            logger.error("Cannot offer pairing code on %s: no pairing store", platform_name)
-            return
-        # Rate-limit ALL pairing responses (code or rejection) so a burst of DMs doesn't spam.
-        if pairing_store._is_rate_limited(platform_name, source.user_id):
-            return
-        # Off the event loop: the store edit waits on a cross-process lock (dashboard, CLI).
-        try:
-            code = await asyncio.to_thread(
-                pairing_store.generate_code, platform_name, source.user_id, source.user_name or "",
-            )
-        except (OSError, TimeoutError):
-            logger.warning("Could not record a pairing code on %s", platform_name, exc_info=True)
-            return
-        adapter = self._delivery_adapter_for(source)
-        if code:
-            reply = pairing_code_reply(platform_name, code, pairing_profile_arg(pairing_store))
-        else:
-            reply = pairing_rate_limited_reply()
-        if adapter:
-            await adapter.send(source.chat_id, reply)
-        if not code:
-            # Record rate limit so subsequent messages are silently ignored
-            pairing_store._record_rate_limit(platform_name, source.user_id)
+    if TYPE_CHECKING:
+        _external_drain_active: bool
 
-    async def _hm_send_unauthorized_decline(self, source: SessionSource) -> None:
-        """``decline`` behavior: one short refusal per sender per DECLINE_DEDUPE_SECONDS, then silence
-        (#88028). The stamp is written BEFORE the send so a delivery
-        hiccup cannot become a decline storm; without a store there is no dedupe state → stay silent."""
-        from gateway.config import DEFAULT_UNAUTHORIZED_DM_DECLINE_MESSAGE
-        platform_name = source.platform.value if source.platform else "unknown"
-        pairing_store = self._pairing_store_for(source)
-        if pairing_store is None or pairing_store.has_recent_decline(platform_name, source.user_id):
-            return
-        # Off the event loop (the stamp waits on a cross-process lock); no stamp → no dedupe → silent.
-        try:
-            await asyncio.to_thread(pairing_store.record_decline, platform_name, source.user_id)
-        except (OSError, TimeoutError):
-            logger.warning("Could not record an unauthorized-DM decline on %s", platform_name, exc_info=True)
-            return
-        adapter = self._delivery_adapter_for(source)
-        if not adapter:
-            return
-        config = getattr(self, "config", None)
-        text = str(getattr(config, "unauthorized_dm_decline_message", "") or "").strip()
-        try:
-            await adapter.send(source.chat_id, text or DEFAULT_UNAUTHORIZED_DM_DECLINE_MESSAGE)
-        except Exception:
-            logger.warning("Failed to deliver unauthorized-DM decline on %s", platform_name, exc_info=True)
-
-    async def _hm_report_ignored_dm(self, source: SessionSource) -> None:
-        """Unauthorized DM under behaviour ``ignore``: nothing goes to the sender. The owner gets the
-        sender's ID and the allowlist fix in the WARNING log and, once per sender, in the home channel."""
-        from hermes_constants import display_hermes_home
-        platform_name = source.platform.value if source.platform else "unknown"
-        hint = unauthorized_owner_hint(
-            platform_name, source.user_id, source.user_name or "", hermes_home=display_hermes_home(),
-        )
-        logger.warning("Unauthorized user (ignored): %s", hint)
-        notifier = getattr(self, "_unauthorized_owner_notifier", None)
-        if notifier is None:
-            notifier = self._unauthorized_owner_notifier = UnauthorizedOwnerNotifier()
-        if notifier.first_time(platform_name, source.user_id) and getattr(self, "config", None) is not None:
-            await notifier.notify(self, source, hint)
+        def _is_telegram_topic_root_lobby(self, source: SessionSource) -> bool: ...
+        def _should_send_telegram_lobby_reminder(self, source: SessionSource) -> bool: ...
+        def _telegram_topic_root_lobby_message(self) -> str: ...
+        def _telegram_topic_root_new_message(self) -> str: ...
 
     async def _hm_admit_event(
         self, event: MessageEvent
@@ -1344,10 +1281,11 @@ class GatewayInboundMixin(
         if is_internal or event.get_command() or not (event.text or "").strip():
             return False, None
         from gateway.room_mirror_watcher import INBOUND_ROOM_NOT_ROUTED
-        reply = await self._maybe_route_inbound_to_room(event, source)
+        reply = await cast("GatewayRunner", self)._maybe_route_inbound_to_room(event, source)
         if reply is INBOUND_ROOM_NOT_ROUTED:
             return False, None
-        return True, reply
+        # The sibling returns only this singleton or a routed str/None acknowledgement.
+        return True, cast("str | None", reply)
 
     async def _hm_new_turn_gate(
         self, source: SessionSource, is_internal: bool, session_key: str,

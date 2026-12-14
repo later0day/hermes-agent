@@ -66,6 +66,8 @@ from cron.inbox import script_job_error as _inbox_script_job_error
 from cron import scheduler_preflight, scheduler_provider
 from agent.subagents.config import _get_max_async_children
 from tools.registry import registry, tool_error
+from gateway import session_context
+import utils
 
 
 def _dumps(payload: dict[str, Any]) -> str:
@@ -792,12 +794,10 @@ def _action_create(a: dict[str, Any]) -> str:
 def _cron_run_caller() -> Optional[dict[str, str]]:
     """The chat a running cron job acts for (its auto-delivery target), ``{}`` for a cron run
     without one, ``None`` outside cron runs."""
-    from gateway.session_context import get_session_env
-    from utils import is_truthy_value
-    if not is_truthy_value(get_session_env("HERMES_CRON_SESSION", "")):
+    if not utils.is_truthy_value(session_context.get_session_env("HERMES_CRON_SESSION", "")):
         return None
-    platform = get_session_env("HERMES_CRON_AUTO_DELIVER_PLATFORM", "").strip()
-    chat_id = get_session_env("HERMES_CRON_AUTO_DELIVER_CHAT_ID", "").strip()
+    platform = session_context.get_session_env("HERMES_CRON_AUTO_DELIVER_PLATFORM", "").strip()
+    chat_id = session_context.get_session_env("HERMES_CRON_AUTO_DELIVER_CHAT_ID", "").strip()
     return {"platform": platform, "chat_id": chat_id} if platform and chat_id else {}
 
 

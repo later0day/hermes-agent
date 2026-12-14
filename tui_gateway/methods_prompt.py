@@ -6,10 +6,14 @@ method_ctx.bind_module), so they reference server.py globals bare.
 
 from typing import Any
 import contextlib
+import logging
 
 from tui_gateway import user_device_sidecar
 
 from .method_ctx import HandlerRegistry, bind_module
+from .session_workdir import _session_source
+
+logger = logging.getLogger(__name__)
 
 _registry = HandlerRegistry()
 method = _registry.method
@@ -296,7 +300,7 @@ def _legacy_group_fence_error(rid, session, params):
     if not title and _session_source(session) == "bot_room":
         # A resumed room session's live record carries no title; only room sessions pay the row read, and an
         # unreadable title stays "not a group" exactly like a missing one (this runs on every prompt).
-        from tui_gateway.server import _room_session_title
+        from .agent_factory import _room_session_title
 
         try:
             title = _room_session_title(session)

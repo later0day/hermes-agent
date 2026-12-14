@@ -2519,8 +2519,12 @@ def _run_job_impl(
             _hold_s = hold_seconds_from_failure(e)
             if _hold_s:
                 job["_quota_hold_seconds"] = _hold_s
-        except Exception:  # classification must never mask the real failure
-            logger.debug("Job '%s': unreachable-failure classification failed", job_id)
+        except Exception as classification_exc:  # classification must never mask the real failure
+            logger.debug(
+                "Cron failure classification failed; preserving original run failure (%s)",
+                type(classification_exc).__name__,
+                exc_info=(type(classification_exc), RuntimeError(type(classification_exc).__name__), classification_exc.__traceback__),
+            )
         # No audit row when we failed before the agent existed; the audit write must never raise.
         if _audit is not None:
             _audit.write(result, error_msg)

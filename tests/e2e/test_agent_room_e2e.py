@@ -13,6 +13,7 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -273,11 +274,16 @@ async def test_e2e_concurrent_broadcast(hermes_home):
     ))
 
     call_order = []
+    dispatches_started = 0
+    all_dispatches_started = asyncio.Event()
 
     async def member_dispatch(member, sid, src, hist, msg):
-        import asyncio as _a
+        nonlocal dispatches_started
         call_order.append(f"start:{member}")
-        await _a.sleep(0.01)  # force overlap
+        dispatches_started += 1
+        if dispatches_started == 3:
+            all_dispatches_started.set()
+        await asyncio.wait_for(all_dispatches_started.wait(), timeout=5)
         call_order.append(f"done:{member}")
         return f"hello from {member}"
 

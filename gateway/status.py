@@ -29,7 +29,10 @@ from hermes_constants import _get_platform_default_hermes_home, get_hermes_home,
 from hermes_cli._subprocess_compat import pid_exists_stdlib, process_start_time_stdlib
 from gateway.status_lock_dir import unusable_lock_dir, unusable_lock_dir_recovered
 from gateway.status_taskkill import taskkill_tree
-from utils import atomic_json_write
+from gateway.status_pid_records import (
+    _pid_from_record, _read_json_file, _record_argv, _record_matches_current_process,
+    _start_times_agree, _start_times_conflict, _unlink_quietly, _write_json_file,
+)
 
 if sys.platform == "win32":
     import msvcrt
@@ -432,12 +435,6 @@ def terminate_pid(
     taskkill_tree(pid)
 
 
-def _start_times_agree(current: Any, *recorded: Any) -> bool:
-    """Same process object: all fingerprints > 0 and within 1ms of ``current``; raises on junk."""
-    cur = float(current)
-    return cur > 0 and all(r > 0 and abs(r - cur) <= 0.001 for r in map(float, recorded))
-
-
 # Same-host start-time readings can drift by ~1 s between the claim-time and a later liveness read
 # (macOS ``kern.boottime`` adjustment, #117505). Both fingerprint scales are ×100 (Linux /proc ticks,
 # psutil centiseconds), so 200 means 2 s on either platform — a recycled PID is essentially never
@@ -760,22 +757,6 @@ def _record_matches_live_gateway_pid(
     return expected_home is None or _command_line_belongs_to_profile(live_cmdline, expected_home)
 
 
-def _record_argv() -> list[str]:
-    """``sys.argv`` with the inline-source placeholder replaced by the entry point this process runs.
-
-    The published launcher script (``_launchers._launcher_script``: the POSIX ``bin/hermes`` shell
-    launcher and the Windows ``.cmd``) imports ``hermes_cli.main`` inside ``python -I -c <script>``,
-    so ``sys.argv`` is ``["-c", "gateway", "run"]`` — a record the argv matcher can never accept
-    once the live command line is unreadable (Windows/EACCES fallback in
-    ``_record_matches_live_gateway_pid``). Recording the module path follows runpy's ``alter_sys``
-    convention, which is what the ``--run-module`` and store-launcher forms already persist."""
-    argv = list(sys.argv)
-    entry = sys.modules.get("hermes_cli.main")
-    if argv[:1] == ["-c"] and isinstance(entry_file := getattr(entry, "__file__", None), str) and entry_file:
-        argv[0] = entry_file
-    return argv
-
-
 def _build_pid_record() -> dict:
     from process_identity import pid_namespace_id  # ``pid`` is relative to its PID namespace (#123081)
     record = {
@@ -826,19 +807,6 @@ def _build_runtime_status_record() -> dict[str, Any]:
     }
 
 
-def _record_matches_current_process(record: dict[str, Any], current_record: dict[str, Any]) -> bool:
-    record_pid = _pid_from_record(record)
-    current_pid = _pid_from_record(current_record)
-    if record_pid is None or current_pid is None or record_pid != current_pid:
-        return False
-
-    record_start = record.get("start_time")
-    current_start = current_record.get("start_time")
-    if record_start is not None and current_start is not None:
-        return record_start == current_start
-    return True
-
-
 def _record_is_live_gateway(record: dict[str, Any]) -> bool:
     pid = _pid_from_record(record)
     if pid is None:
@@ -872,59 +840,12 @@ def _runtime_status_owned_by_other_live_gateway(
     return _record_is_live_gateway(payload)
 
 
-def _read_json_file(path: Path, *, bare_pid_ok: bool = False) -> Optional[dict[str, Any]]:
-    """JSON object at ``path``, or None when absent/empty/unreadable/invalid. ``bare_pid_ok`` also
-    accepts legacy bare-integer PID files as ``{"pid": N}``."""
-    if not path.exists():
-        return None
-    try:
-        raw = path.read_text(encoding="utf-8-sig").strip()
-    except (OSError, UnicodeDecodeError):
-        # OSError: file vanished or permission flipped between exists() and
-        # read. UnicodeDecodeError: file holds non-UTF-8 / binary garbage
-        # (a truncated or clobbered status file). Either way it's unusable.
-        return None
-    if not raw:
-        return None
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError:
-        payload = None
-        if bare_pid_ok:
-            with contextlib.suppress(ValueError):
-                payload = int(raw)
-    if bare_pid_ok and isinstance(payload, int):
-        return {"pid": payload}
-    return payload if isinstance(payload, dict) else None
-
-
-def _write_json_file(path: Path, payload: dict[str, Any]) -> None:
-    atomic_json_write(path, payload, indent=None, separators=(",", ":"))
-
-
-def _unlink_quietly(path: Path) -> None:
-    with contextlib.suppress(OSError):
-        path.unlink(missing_ok=True)
-
-
 def _read_pid_record(pid_path: Optional[Path] = None) -> Optional[dict]:
     return _read_json_file(pid_path or _get_pid_path(), bare_pid_ok=True)
 
 
 def _read_gateway_lock_record(lock_path: Optional[Path] = None) -> Optional[dict[str, Any]]:
     return _read_json_file(lock_path or _get_gateway_lock_path(), bare_pid_ok=True)
-
-
-def _pid_from_record(record: Optional[dict[str, Any]], key: str = "pid") -> Optional[int]:
-    try:
-        return int(record[key]) if record is not None else None
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-def _start_times_conflict(recorded_start: Any, current_start: Any) -> bool:
-    """PID-reuse guard: True only when BOTH start times are known and differ."""
-    return None not in (recorded_start, current_start) and current_start != recorded_start
 
 
 def _live_pid_from_record(record: Optional[dict[str, Any]]) -> Optional[int]:

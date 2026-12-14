@@ -12,7 +12,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from gateway.bot_loop_guard import BotLoopGuard
 from gateway.config import Platform, has_messaging_adapter
@@ -22,6 +22,10 @@ from gateway.whatsapp_identity import (
     expand_whatsapp_aliases as _expand_whatsapp_auth_aliases,
     normalize_whatsapp_identifier as _normalize_whatsapp_identifier,
 )
+
+if TYPE_CHECKING:
+    from gateway.config import GatewayConfig
+    from gateway.platforms.base import BasePlatformAdapter
 
 _GROUP_CHAT_TYPES = frozenset({"group", "forum", "channel"})
 _GROUP_FORUM_TYPES = frozenset({"group", "forum"})
@@ -206,6 +210,9 @@ def _principal_matches_allowlist(source, user_id: str, allowed_ids: set) -> bool
 class GatewayAuthorizationMixin:
     """User/chat authorization methods for ``GatewayRunner``."""
 
+    if TYPE_CHECKING:
+        config: GatewayConfig
+
     # ``getattr(self, ...)`` throughout: test helpers build bare runners via ``object.__new__``
     # without ``adapters`` / ``config``.
 
@@ -215,7 +222,9 @@ class GatewayAuthorizationMixin:
     def _profile_adapters_map(self) -> dict:
         return getattr(self, "_profile_adapters", None) or {}
 
-    def _authorization_adapter(self, platform: Optional[Platform], profile: Optional[str] = None):
+    def _authorization_adapter(
+        self, platform: Optional[Platform], profile: Optional[str] = None,
+    ) -> BasePlatformAdapter | None:
         """Live adapter whose intake policy gates authorization (``_adapters_for_profile`` for the
         profile rule). ``None`` when the profile has no adapter for *platform*.
         """

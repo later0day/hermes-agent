@@ -32,7 +32,8 @@ def isolated_registry(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     import terminal_backends.process_registry as pr_module
 
-    monkeypatch.setattr(pr_module, "_checkpoint_path", lambda: tmp_path / "processes.json")
+    monkeypatch.setattr("terminal_backends.process_registry_checkpoint._checkpoint_path",
+                        lambda: tmp_path / "processes.json")
     registry = pr_module.ProcessRegistry()
     monkeypatch.setattr(pr_module, "process_registry", registry)
     return registry
@@ -312,7 +313,7 @@ def test_async_delegation_gate_unchanged():
 # ---------------------------------------------------------------------------
 
 def test_parent_session_id_survives_checkpoint_recovery(tmp_path, monkeypatch):
-    import terminal_backends.process_registry as pr_module
+    import terminal_backends.process_registry_checkpoint as pr_module
 
     checkpoint = tmp_path / "processes.json"
     checkpoint.write_text(json.dumps([{

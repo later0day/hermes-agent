@@ -1,6 +1,6 @@
 import navigation from './navigation-data.ts';
 import type { NavigationItem } from './navigation-types';
-import { publicHref, splitLocalePath } from './urls.ts';
+import { officialHref, splitLocalePath } from './urls.ts';
 
 /** The site-wide share card, and the loop every page shares as og:video (og/design). */
 export const SITE_CARD = '/img/og/docs.png';
@@ -22,7 +22,7 @@ export function pageCardSlug(pageUrl: string, title: string): string[] | undefin
 /** Where a page's card is served: /docs/og/<page>/image.png (src/app/og/[...slug]/route.tsx). */
 export function pageCardHref(pageUrl: string, title: string): string | undefined {
   const slug = pageCardSlug(pageUrl, title);
-  return slug && publicHref(`/og/${slug.join('/')}`);
+  return slug && officialHref(`/og/${slug.join('/')}`);
 }
 
 function contains(item: NavigationItem, id: string): boolean {

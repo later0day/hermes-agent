@@ -61,7 +61,7 @@ def multiplex_homes(tmp_path, monkeypatch):
     grant_home.mkdir(parents=True)
     (root / "config.yaml").write_text(yaml.safe_dump(PRIMARY_YAML), encoding="utf-8")
     monkeypatch.setattr(
-        "hermes_constants.get_default_hermes_root", lambda: root
+        "hermes_constants.get_default_hermes_root", lambda home=None: root
     )
     token = set_hermes_home_override(str(grant_home))
     yield root, grant_home
@@ -92,7 +92,7 @@ class TestRoutedSatellitePreflight:
         (root / "config.yaml").write_text(yaml.safe_dump(PRIMARY_YAML),
                                           encoding="utf-8")
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         token = set_hermes_home_override(str(other_home))
         try:
@@ -115,7 +115,7 @@ class TestRoutedSatellitePreflight:
         grant_home = root / "profiles" / "grant"
         grant_home.mkdir(parents=True)
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         token = set_hermes_home_override(str(grant_home))
         try:
@@ -137,7 +137,7 @@ class TestRoutedSatellitePreflight:
         cfg["gateway"]["profile_routes"][0]["enabled"] = False
         (root / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         token = set_hermes_home_override(str(grant_home))
         try:
@@ -179,7 +179,7 @@ class TestBoundSatellitePreflight:
         xcx_home.mkdir(parents=True)
         # No config.yaml at all — pure binding-based routing.
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         self._seed_primary_binding(monkeypatch, root, "dingtalk", "xcx")
         token = set_hermes_home_override(str(xcx_home))
@@ -194,7 +194,7 @@ class TestBoundSatellitePreflight:
         xcx_home = root / "profiles" / "xcx"
         xcx_home.mkdir(parents=True)
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         self._seed_primary_binding(monkeypatch, root, "dingtalk", "xcx")
         token = set_hermes_home_override(str(xcx_home))
@@ -209,7 +209,7 @@ class TestBoundSatellitePreflight:
         xcx_home = root / "profiles" / "xcx"
         xcx_home.mkdir(parents=True)
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         self._seed_primary_binding(monkeypatch, root, "dingtalk", "different-profile")
         token = set_hermes_home_override(str(xcx_home))
@@ -223,7 +223,7 @@ class TestBoundSatellitePreflight:
         root = tmp_path / "root"
         root.mkdir(parents=True)
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         # Seed a binding that WOULD match — but we're the primary, so ignored.
         self._seed_primary_binding(monkeypatch, root, "dingtalk", "default")
@@ -241,7 +241,7 @@ class TestBoundSatellitePreflight:
         xcx_home = root / "profiles" / "xcx"
         xcx_home.mkdir(parents=True)
         monkeypatch.setattr(
-            "hermes_constants.get_default_hermes_root", lambda: root
+            "hermes_constants.get_default_hermes_root", lambda home=None: root
         )
         self._seed_primary_binding(monkeypatch, root, "dingtalk", "xcx", chat_id="g1")
         token = set_hermes_home_override(str(xcx_home))

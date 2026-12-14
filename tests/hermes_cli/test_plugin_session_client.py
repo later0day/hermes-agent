@@ -442,6 +442,7 @@ def register(ctx):
                 "child": ctx.in_delegated_child(),
                 "descendant": ctx.in_delegated_child(include_subprocesses=True),
                 "origin": ctx.fork_origin(),
+                "assistant_response": kw["assistant_response"],
             }}) + "\\n")
     ctx.register_hook("post_llm_call", record)
 '''
@@ -545,7 +546,9 @@ def test_session_create_source_reaches_a_hosted_plugin_and_a_real_delegated_chil
     records = [json.loads(line) for line in out.read_text().splitlines()]
     parents = [record for record in records if not record['child']]
     children = [record for record in records if record['child']]
-    assert len(parents) == 2 and len(children) == 1, records  # tool-call and final parent turns; one child turn
+    assert len(parents) == 1 and len(children) == 1, records  # one post_llm_call per parent/child turn
+    assert parents[0]['assistant_response'] == 'PARENT_DONE', records
+    assert children[0]['assistant_response'] == 'CHILD_DONE', records
     assert all(record['source'] == 'gui' and record['origin'] == '' for record in records), records
     assert children[0]['descendant'] is True
     assert all(record['descendant'] is False for record in parents)

@@ -149,7 +149,8 @@ def test_scope_is_stopped_even_when_the_group_kill_raises_and_survives_adoption(
     assert spawned == [["/usr/bin/systemctl", "--user", "--no-block", "kill", "--signal=SIGKILL",
                         "hermes-fg-4244-1.scope"]]
 
-    monkeypatch.setattr(process_registry, "_checkpoint_path", lambda: tmp_path / "processes.json")
+    monkeypatch.setattr("terminal_backends.process_registry_checkpoint._checkpoint_path",
+                        lambda: tmp_path / "processes.json")
     monkeypatch.setattr(process_registry.ProcessRegistry, "_track_started", lambda self, *a, **k: None)
     monkeypatch.setattr(process_registry.ProcessRegistry, "_safe_host_start_time", lambda self, pid: 0.0)
     session = process_registry.ProcessRegistry().adopt_local(

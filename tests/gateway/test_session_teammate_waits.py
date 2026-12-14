@@ -220,7 +220,7 @@ async def test_room_delivery_survives_target_authority_rebuild_and_recovers_term
     from gateway.session_local_title import title_new_session
     from gateway.session_results import retain_result
     from persistence_assembly import close_stores_under
-    from tools.bot_delivery_status import stored_live_state
+    from bots.delivery_status import stored_live_state
 
     root = _profile(tmp_path / "hermes", "default")
     scribe = _profile(root, "scribe")

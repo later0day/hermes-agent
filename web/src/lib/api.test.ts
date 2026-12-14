@@ -9,6 +9,7 @@ import {
   getManagementProfile,
   setManagementProfile,
 } from "./api";
+import { profilesApi } from "./api-profiles";
 
 const reloadMocks = vi.hoisted(() => ({
   attemptDashboardTokenReloadOnce: vi.fn(() => false),
@@ -280,6 +281,49 @@ describe("plugin SDK calls follow the selected profile (PLG-3)", () => {
     ]);
     expect((await query("/api/plugins/kanban/events", { profile: "alpha" })).getAll("profile")).toEqual(["alpha"]);
     expect((await query("/api/events")).has("profile")).toBe(false);
+  });
+});
+
+describe("profile API transport", () => {
+  const name = "team / 中文";
+  const profilePath = `/api/profiles/${encodeURIComponent(name)}`;
+  const createBody = {
+    name, clone_from: "default", clone_all: true, no_skills: false,
+    description: "notes", provider: "openai", model: "test-model",
+    mcp_servers: [{ name: "service", url: "https://example.com/mcp" }],
+    keep_skills: ["local"], hub_skills: ["hub/item"],
+  };
+
+  it.each([
+    ["list", () => profilesApi.getProfiles(), "/api/profiles", undefined, undefined],
+    ["active", () => profilesApi.getActiveProfile(), "/api/profiles/active", undefined, undefined],
+    ["activate", () => profilesApi.setActiveProfile(name), "/api/profiles/active", "POST", { name }],
+    ["create", () => profilesApi.createProfile(createBody), "/api/profiles", "POST", createBody],
+    ["description", () => profilesApi.updateProfileDescription(name, "new notes"), `${profilePath}/description`, "PUT", { description: "new notes" }],
+    ["describe default", () => profilesApi.describeProfileAuto(name), `${profilePath}/describe-auto`, "POST", { overwrite: true }],
+    ["describe preserve", () => profilesApi.describeProfileAuto(name, false), `${profilePath}/describe-auto`, "POST", { overwrite: false }],
+    ["model", () => profilesApi.setProfileModel(name, "openai", "test-model"), `${profilePath}/model`, "PUT", { provider: "openai", model: "test-model" }],
+    ["rename", () => profilesApi.renameProfile(name, "renamed"), profilePath, "PATCH", { new_name: "renamed" }],
+    ["delete", () => profilesApi.deleteProfile(name), profilePath, "DELETE", undefined],
+    ["setup", () => profilesApi.getProfileSetupCommand(name), `${profilePath}/setup-command`, undefined, undefined],
+    ["read soul", () => profilesApi.getProfileSoul(name), `${profilePath}/soul`, undefined, undefined],
+    ["write soul", () => profilesApi.updateProfileSoul(name, "# Persona"), `${profilePath}/soul`, "PUT", { content: "# Persona" }],
+  ] as const)("preserves %s URL, body and authentication", async (_label, request, path, method, body) => {
+    setManagementProfile("another-profile");
+    const response = { ok: true, content: "unchanged" };
+    const fetchMock = jsonFetchMock(response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await request()).toEqual(response);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(path);
+    expect(init).toEqual(expect.objectContaining({ credentials: "include", mode: "same-origin" }));
+    expect(init?.method).toBe(method);
+    expect(init?.body).toBe(body === undefined ? undefined : JSON.stringify(body));
+    const headers = init?.headers as Headers;
+    expect(headers.get(SESSION_HEADER)).toBe("stale-token");
+    expect(headers.get("Content-Type")).toBe(body === undefined ? null : "application/json");
   });
 });
 

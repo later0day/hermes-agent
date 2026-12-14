@@ -510,9 +510,15 @@ async def test_m1_b7_three_concurrent_messages_route_independently(
     """1-second-3-messages concurrency case: the router must not share
     per-message state on ``self``, so 3 concurrent process_message calls
     each get their own observer turn and dispatch."""
+    observers_started = 0
+    all_observers_started = asyncio.Event()
+
     async def stagger_observer(*args):
-        # Simulate a slow-ish observer to force overlap
-        await asyncio.sleep(0.05)
+        nonlocal observers_started
+        observers_started += 1
+        if observers_started == 3:
+            all_observers_started.set()
+        await asyncio.wait_for(all_observers_started.wait(), timeout=5)
         return RoutingDecision(
             target_member="client_svc",
             reason="fit",
@@ -662,12 +668,17 @@ async def test_m3_concurrent_dispatch_fans_out(router, mocks, room):
 
     # Track dispatch order to verify concurrency (both start before
     # either finishes)
-    import asyncio
     order = []
+    dispatches_started = 0
+    both_dispatches_started = asyncio.Event()
 
     async def _capture(member, sid, src, hist, msg):
+        nonlocal dispatches_started
         order.append(f"start:{member}")
-        await asyncio.sleep(0.01)
+        dispatches_started += 1
+        if dispatches_started == 2:
+            both_dispatches_started.set()
+        await asyncio.wait_for(both_dispatches_started.wait(), timeout=5)
         order.append(f"done:{member}")
         return f"reply from {member}"
 
@@ -808,9 +819,11 @@ async def test_m3_one_member_failure_does_not_sink_others(router, mocks, room):
 
     result = await router.process_message(object(), "help", [], room)
 
+    assert list(result["replies"]) == ["client_svc", "finance"]
     assert result["replies"]["client_svc"] == "ok from client_svc"
-    assert "[error:" in result["replies"]["finance"]
-    assert "RuntimeError" in result["replies"]["finance"]
+    assert result["replies"]["finance"] == (
+        "[error: RuntimeError: simulated finance turn crash]"
+    )
 
 
 @pytest.mark.asyncio
@@ -1537,21 +1550,25 @@ async def test_held_multi_member_postdispatch_fence_holds_each_reply(
 ):
     """Concurrent fan-out fenced mid-flight: each member's reply is held
     (keyed by member) instead of the whole batch vanishing."""
-    call_state = {"first": True}
+    finance_done = asyncio.Event()
+    completed = []
+    version = {"current": 9}
 
     async def dispatch(member, sid, src, hist, msg):
-        # Fence only once the first member has produced its reply so the
-        # post-dispatch gate trips for the whole batch.
-        if call_state["first"]:
-            call_state["first"] = False
+        version["current"] = 10
+        if member == "client_svc":
+            await finance_done.wait()
         store.fence_room(room.room_id, [sid])
+        completed.append(member)
+        if member == "finance":
+            finance_done.set()
         return f"{member}'s reply"
 
     mocks["member_dispatcher"].side_effect = dispatch
     # Force a multi-member decision via @mention of both members.
     router = AgentRoomRouter(
         store=store, held_store=held_store,
-        room_version_provider=lambda _rid: 9, **mocks,
+        room_version_provider=lambda _rid: version["current"], **mocks,
     )
 
     result = await router.process_message(
@@ -1561,8 +1578,10 @@ async def test_held_multi_member_postdispatch_fence_holds_each_reply(
     assert result["fenced_at"] == "member_postdispatch"
     assert result["reply"] is None
     held_ids = result["held_ids"]
-    # Both members' replies held.
-    assert set(held_ids.keys()) == {"client_svc", "finance"}
+    assert completed == ["finance", "client_svc"]
+    assert version["current"] == 10
+    # Held records retain decision order and the pre-dispatch version.
+    assert list(held_ids) == ["client_svc", "finance"]
     payloads = {
         held_store.get(hid).member: held_store.get(hid).payload
         for hid in held_ids.values() if hid is not None

@@ -346,8 +346,8 @@ class SessionLifecycleMixin(SessionStoreHost):
 
     def pending_stream_previews(self):
         """Return orphaned checkpoints with their current routing row, without clearing failures."""
+        self._ensure_loaded()
         with self._lock:
-            self._ensure_loaded_locked()
             pending = []
             for entry in self._entries.values():
                 for key, checkpoint in entry.metadata.items():

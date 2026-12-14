@@ -6,6 +6,20 @@ from gateway.platforms.helpers import (
     fence_state_after, table_header_to_repeat, table_rollback_point, table_row_start)
 
 
+def _custom_unit_to_cp(s: str, budget: int, len_fn) -> int:
+    """Largest codepoint offset *n* with ``len_fn(s[:n]) <= budget`` (binary search)."""
+    if len_fn(s) <= budget:
+        return len(s)
+    lo, hi = 0, len(s)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len_fn(s[:mid]) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
 def _open_link_bracket(text: str) -> int:
     """Index of the ``[`` opening a Markdown link still unclosed at *text* end, else -1.
 
@@ -42,7 +56,6 @@ def chunk_markdown_message(content: str, max_length: int = 4096,
     chunk; splits retreat out of inline code spans and Markdown links; a pipe table moves whole
     to the next chunk when it fits, else splits between rows and repeats its header. Multi-chunk
     output gets ``(1/3)`` indicators."""
-    from gateway.platforms.base import _custom_unit_to_cp  # base imports this module lazily
     _len = len_fn or len
     if _len(content) <= max_length:
         return [content]

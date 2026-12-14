@@ -17,6 +17,7 @@ from types import FunctionType
 
 import pytest
 
+from tests.module_clock import install_module_clock
 from tests.waiting import wait_until
 
 
@@ -37,6 +38,7 @@ def profiles_on_disk(tmp_path, monkeypatch, _isolate_hermes_home):
     monkeypatch.setattr(profiles, "_get_default_hermes_home", lambda: default_home)
     monkeypatch.setattr(profiles, "_get_profiles_root", lambda: profiles_root)
     monkeypatch.setattr(profiles_routes, "_SIDEBAR_CACHE_TTL_SECONDS", 5.0)
+    install_module_clock(monkeypatch, profiles_routes)
     profiles_routes._sidebar_profile_cache_clear()
     yield {"default": default_home, "worker": worker_home, "profiles_root": profiles_root}
     profiles_routes._sidebar_profile_cache_clear()
@@ -196,6 +198,15 @@ def test_sidebar_sessions_invalidates_with_live_open_writer(
     monkeypatch.setattr(profiles_routes, "_read_profile_db", counting_read)
     monkeypatch.setattr(profiles_routes, "subagent_listing_scope", counting_scope)
 
+    fingerprints = []
+    real_fingerprint = profiles_routes._sidebar_targets_fingerprint
+
+    def recording_fingerprint(*args, **kwargs):
+        value = real_fingerprint(*args, **kwargs)
+        fingerprints.append(value)
+        return value
+
+    monkeypatch.setattr(profiles_routes, "_sidebar_targets_fingerprint", recording_fingerprint)
     params = {"recents_profile": "default", "recents_limit": 26}
     with open_persistence(profile_scope(home=default_home)) as store:
         seed_session(store, "live-parent", "desktop", title="parent")
@@ -208,7 +219,8 @@ def test_sidebar_sessions_invalidates_with_live_open_writer(
 
         cached = client.get("/api/profiles/sessions/sidebar", params=params).json()
         assert _recent_ids(cached) == {"live-parent"}
-        assert reads == 1
+        print("sidebar fingerprints:", repr(fingerprints))
+        assert reads == 1, fingerprints
         assert scope_calls == 1
 
         seed_session(

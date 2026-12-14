@@ -270,7 +270,8 @@ def test_workspace_projects_retry_action_for_uncertain_attempt(tmp_path, store):
         clock=lambda: 3,
     )
     hosted_rooms.claim_authority(
-        db,
+        store,
+        placement="profile",
         room_id=ROOM,
         expected_gateway_id="gateway-a",
         expected_epoch=1,
@@ -301,7 +302,20 @@ def test_workspace_projects_retry_action_for_uncertain_attempt(tmp_path, store):
     }
 
 
-def test_workspace_omits_private_driver_action_and_event_payloads(tmp_path, store):
+@pytest.mark.parametrize(
+    ("metadata_key", "metadata", "expected_tool"),
+    [
+        ("approval", {"tool": "terminal", "command": "PRIVATE_COMMAND_CANARY"}, "terminal"),
+        ("approval", "PRIVATE_COMMAND_CANARY", None),
+        ("approval", ["PRIVATE_COMMAND_CANARY"], None),
+        ("detail", {"tool": "terminal", "command": "PRIVATE_COMMAND_CANARY"}, "terminal"),
+        ("detail", "PRIVATE_COMMAND_CANARY", None),
+        ("detail", ["PRIVATE_COMMAND_CANARY"], None),
+    ],
+)
+def test_workspace_omits_private_driver_action_and_event_payloads(
+    tmp_path, store, metadata_key, metadata, expected_tool,
+):
     db = tmp_path / "state.db"
     _room(store)
     dag.create_task(db, room_id=ROOM, task_id="t1", subject="Safe title")
@@ -325,7 +339,7 @@ def test_workspace_omits_private_driver_action_and_event_payloads(tmp_path, stor
         db,
         room_id=ROOM,
         member_id="worker",
-        action={"request_id": "safe-action", "kind": "approval", "approval": {"tool": "terminal", "command": "PRIVATE_COMMAND_CANARY"}},
+        action={"request_id": "safe-action", "kind": "approval", metadata_key: metadata},
     )
     workspace = views.build_room_workspace(store, placement="profile", db_path=db, room_id=ROOM)
     encoded = json.dumps(workspace)
@@ -333,5 +347,5 @@ def test_workspace_omits_private_driver_action_and_event_payloads(tmp_path, stor
     assert "PRIVATE_EVENT_CANARY" not in encoded
     assert "PRIVATE_COMMAND_CANARY" not in encoded
     assert "Visible conversation" in encoded
-    assert workspace["pending_actions"][0]["detail"]["tool_name"] == "terminal"
+    assert workspace["pending_actions"][0]["detail"]["tool_name"] == expected_tool
     assert workspace["log"]["redacted"] is True

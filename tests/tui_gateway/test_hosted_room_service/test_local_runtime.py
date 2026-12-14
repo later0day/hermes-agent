@@ -1,0 +1,705 @@
+"""Local hosted-room lifecycle, replay, stop, and approval tests."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from types import SimpleNamespace
+import pytest
+from gateway import hosted_room_driver as driver
+from gateway import hosted_room_discussion as discussion
+from gateway import hosted_rooms
+from gateway.hosted_room_policy_checkpoint import MAX_ACTIVE_POLICY_EVENTS
+from tui_gateway import hosted_room_dag
+from tui_gateway.hosted_room_service import HostedRoomService
+from persistence.gateway.hosted_rooms import HostedTaskIdentity
+from persistence.sqlite.gateway import hosted_rooms as backend_rooms
+from ._support import (
+    _BlockingFirstRPC,
+    _FakeRPC,
+    _PromptRecordingRPC,
+    _append_room_event,
+    _server,
+    _wait_for,
+)
+
+
+@pytest.mark.parametrize("operation", ("pending_action", "dag_owners"))
+def test_fileless_store_refuses_file_required_operations(
+    tmp_path, store, monkeypatch, caplog, operation,
+):
+    """No file-backed sidecar may be invented for a store without a location."""
+    monkeypatch.setattr("tui_gateway.hosted_room_service.store_location", lambda _scope: None)
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    assert service.db_path is None
+    assert service.root == tmp_path
+    assert service.rpc.db_path is None
+    assert not service.rpc.accepts_attachments
+    assert service._pending_actions == {}
+    assert "pending actions could not be restored" in caplog.text
+    files = set(tmp_path.iterdir())
+
+    with pytest.raises(RuntimeError, match="file-backed store"):
+        if operation == "pending_action":
+            service._set_pending_action("room", "member", {"kind": "approval"})
+        else:
+            hosted_room_dag.task_owners(service, "room")
+
+    assert service._pending_actions == {}
+    assert set(tmp_path.iterdir()) == files
+    assert service.db_path is None
+    assert service.root == tmp_path
+
+def test_stop_room_snapshots_tasks_before_status_transitions(monkeypatch, tmp_path, store):
+    """One running task must not be counted again after it becomes stopping."""
+
+    identity = HostedTaskIdentity("room-1", "task-1", "thread-1", "turn-1")
+    task = {"identity": identity, "status": "running", "cancel_id": None, "payload": {"source_event_seq": 1}}
+    calls = []
+
+    def listed(_store, *, placement, room_id, status):
+        assert room_id == "room-1"
+        return [dict(task)] if task["status"] == status else []
+
+    def cancel(_identity, *, cancel_id):
+        calls.append(cancel_id)
+        task["status"] = "stopping"
+        task["cancel_id"] = cancel_id
+        return dict(task)
+
+    monkeypatch.setattr(driver, "list_tasks", listed)
+    monkeypatch.setattr(
+        hosted_rooms,
+        "request_room_stop",
+        lambda _db, *, room_id, cancel_id, **_authority: {
+            "room_id": room_id,
+            "cancel_id": cancel_id, "seq": 2,
+        },
+    )
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    hosted_rooms.create_room(
+        store, placement="profile",
+        room_id="room-1",
+        name="Stop room",
+        members=[],
+        authority_gateway_id=hosted_rooms.local_authority_gateway_id(),
+    )
+    service.runtime = SimpleNamespace(cancel=cancel, wakeup=lambda: None)
+
+    assert service.stop_room("room-1", cancel_id="stop-1") == 1
+    assert calls == ["stop-1"]
+
+def test_create_send_drive_publish_and_replay_without_client_transport(tmp_path: Path, store):
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.rpc = _FakeRPC()
+    service.runtime.rpc = service.rpc
+    service.local_profiles = lambda: ("default", "ops")
+    room = service.create_room(
+        room_id="room-1",
+        name="Release room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    assert room["room_id"] == "room-1"
+
+    service.start()
+    service.send(
+        room_id="room-1",
+        event_id="user-1",
+        payload={"text": "@ops inspect the release", "thread_id": "thread-1"},
+    )
+    _wait_for(
+        lambda: any(
+            event["kind"] == "message.member" for event in service._events("room-1")
+        )
+    )
+    assert service.stop(timeout=5.0)
+
+    events = service._events("room-1")
+    assert [event["kind"] for event in events][:3] == [
+        "message.user",
+        "message.member",
+        "turn.settled",
+    ]
+    assert events[1]["payload"]["text"] == "reply from ops"
+    assert service.status("room-1")["working"] is False
+
+def test_restart_republishes_terminal_task_before_admitting_more(tmp_path: Path, store):
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Release room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    event = _append_room_event(
+        store,
+        room_id="room-1",
+        event_id="user-1",
+        kind="message.user",
+        actor={"kind": "user", "id": "desktop"},
+        payload={"text": "@ops inspect", "thread_id": "thread-1"},
+    )
+    binding = service.bindings()[0]
+    service.prepare_room(binding)
+    task = driver.list_tasks(store, placement="profile", room_id="room-1", status="queued")[0]
+    lease = driver.acquire_lease(
+        store, placement="profile",
+        room_id="room-1",
+        gateway_id=binding.gateway_id,
+        authority_epoch=binding.authority_epoch,
+        process_generation="crashed",
+        ttl_seconds=30,
+        clock=time.time,
+    )
+    attempt = driver.start_task(
+        store,
+        task["identity"],
+        lease, placement="profile",
+        expected_cancel_generation=0,
+        clock=time.time,
+    )
+    driver.settle_task(
+        store,
+        attempt, placement="profile",
+        settlement_id="reply-1",
+        status="settled",
+        result={"text": "done"},
+        clock=time.time,
+    )
+
+    service.prepare_room(binding)
+    events = service._events("room-1")
+    assert event["seq"] == 1
+    assert sum(row["kind"] == "message.member" for row in events) == 1
+    assert sum(row["kind"] == "turn.settled" for row in events) == 1
+    service.prepare_room(binding)
+    replayed = service._events("room-1")
+    assert replayed == events
+
+def test_policy_checkpoint_bounds_replay_after_completed_room_history(
+    tmp_path: Path,
+    monkeypatch, store,
+):
+    db = tmp_path / "state.db"
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.local_profiles = lambda: ("default", "ops")
+    room = service.create_room(
+        room_id="room-1",
+        name="Long-running room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "default"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    authority = str(room["authority_gateway_id"])
+    rows = []
+    for index in range(200):
+        user_seq = index * 2 + 1
+        activity_seq = user_seq + 1
+        thread_id = f"thread-{index}"
+        event_id = f"user-{index}"
+        rows.extend((
+            (
+                "room-1",
+                user_seq,
+                event_id,
+                "message.user",
+                json.dumps({"kind": "user", "id": "load-test"}),
+                None,
+                json.dumps({"text": "done", "thread_id": thread_id}),
+                float(user_seq),
+            ),
+            (
+                "room-1",
+                activity_seq,
+                f"activity-{index}",
+                "room.activity",
+                json.dumps({"kind": "gateway", "id": authority}),
+                1,
+                json.dumps({
+                    "status": "settled",
+                    "reason_code": "silent_round",
+                    "thread_id": thread_id,
+                    "discussion_event_id": event_id,
+                }),
+                float(activity_seq),
+            ),
+        ))
+    with sqlite3.connect(db) as conn:
+        conn.executemany(
+            """INSERT INTO hosted_room_events(
+                   room_id, seq, event_id, kind, actor_json,
+                   authority_epoch, payload_json, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            rows,
+        )
+        conn.execute(
+            """UPDATE hosted_rooms
+               SET next_seq=401, revision=revision+400, updated_at=400
+               WHERE room_id='room-1'"""
+        )
+    _append_room_event(
+        store,
+        room_id="room-1",
+        event_id="user-active",
+        kind="message.user",
+        actor={"kind": "user", "id": "desktop"},
+        payload={"text": "Review this", "thread_id": "thread-active"},
+        now=401,
+    )
+
+    original_read_events = hosted_rooms.read_events
+    reads = {"calls": 0, "rows": 0}
+
+    def counted_read_events(*args, **kwargs):
+        page = original_read_events(*args, **kwargs)
+        reads["calls"] += 1
+        reads["rows"] += len(page["events"])
+        return page
+
+    original_read_page = backend_rooms.read_events_page
+
+    def counted_read_page(*args, **kwargs):
+        page = original_read_page(*args, **kwargs)
+        reads["calls"] += 1
+        reads["rows"] += len(page["events"])
+        return page
+
+    monkeypatch.setattr(hosted_rooms, "read_events", counted_read_events)
+    monkeypatch.setattr(backend_rooms, "read_events_page", counted_read_page)
+    binding = service.bindings()[0]
+    service.prepare_room(binding)
+    assert reads["rows"] == 401
+    snapshot = service._policy_snapshot(hosted_rooms.room_state(store, placement="profile", room_id="room-1"))
+    assert len(snapshot.events) == 1
+    assert len(snapshot.events) <= MAX_ACTIVE_POLICY_EVENTS
+    with sqlite3.connect(db) as conn:
+        assert (
+            conn.execute("SELECT COUNT(*) FROM hosted_room_policy_events").fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) FROM hosted_room_policy_threads").fetchone()[
+                0
+            ]
+            == 1
+        )
+
+    reads.update(calls=0, rows=0)
+    service.prepare_room(binding)
+    assert reads == {"calls": 0, "rows": 0}
+
+def test_same_thread_followup_migrates_and_delivers_committed_peer_reply(
+    tmp_path: Path, store,
+):
+    db = tmp_path / "state.db"
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.rpc = _PromptRecordingRPC()
+    service.runtime.rpc = service.rpc
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Shared context room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+
+    service.start()
+    service.send(
+        room_id="room-1",
+        event_id="user-1",
+        payload={"text": "@ops provide the marker", "thread_id": "thread-1"},
+    )
+    _wait_for(lambda: len(service.rpc.prompts) == 1)
+    _wait_for(
+        lambda: any(
+            event["kind"] == "room.activity"
+            and event["payload"]["discussion_event_id"] == "user-1"
+            for event in service._events("room-1")
+        )
+    )
+    # Model an upgrade of a stopped gateway. A worker already replaying a page
+    # must not advance the old cursor across our removal of the derived history.
+    assert service.stop(timeout=5.0)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute(
+            """SELECT COUNT(*) FROM hosted_room_policy_transcript
+               WHERE room_id='room-1' AND thread_id='thread-1'"""
+        ).fetchone()[0] == 2
+        conn.execute("DELETE FROM hosted_room_policy_transcript")
+        conn.execute(
+            """DELETE FROM hosted_room_policy_transcript_state
+               WHERE room_id='room-1'"""
+        )
+    service.start()
+    service.send(
+        room_id="room-1",
+        event_id="user-2",
+        payload={"text": "@hermes continue", "thread_id": "thread-1"},
+    )
+    _wait_for(lambda: len(service.rpc.prompts) == 2)
+    assert service.stop(timeout=5.0)
+
+    profile, prompt = service.rpc.prompts[1]
+    assert profile == "default"
+    assert "@ops: reply from ops" in prompt
+    assert "User (user): @hermes continue" in prompt
+
+def test_active_same_thread_followup_waits_for_current_task(tmp_path: Path, store):
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.rpc = _BlockingFirstRPC()
+    service.runtime.rpc = service.rpc
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Serialized room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+
+    service.start()
+    service.send(
+        room_id="room-1",
+        event_id="user-1",
+        payload={"text": "@ops start", "thread_id": "thread-1"},
+    )
+    assert service.rpc.first_started.wait(timeout=30)
+    service.send(
+        room_id="room-1",
+        event_id="user-2",
+        payload={"text": "@hermes follow up", "thread_id": "thread-1"},
+    )
+    assert len(service.rpc.prompts) == 1
+    service.rpc.release_first.set()
+    _wait_for(lambda: len(service.rpc.prompts) == 2)
+    _wait_for(
+        lambda: any(
+            event["kind"] == "room.activity"
+            and event["payload"]["discussion_event_id"] == "user-2"
+            for event in service._events("room-1")
+        )
+    )
+    assert service.stop(timeout=5.0)
+    assert "User (user): @hermes follow up" in service.rpc.prompts[1][1]
+
+def test_thread_transcript_prunes_committed_message_and_settlement_together(
+    tmp_path: Path, store,
+):
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.rpc = _FakeRPC()
+    service.runtime.rpc = service.rpc
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Bounded room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    service.start()
+    service.send(
+        room_id="room-1",
+        event_id="user-first",
+        payload={"text": "@ops old", "thread_id": "thread-1"},
+    )
+    _wait_for(
+        lambda: any(
+            event["kind"] == "room.activity"
+            for event in service._events("room-1")
+        )
+    )
+    assert service.stop(timeout=5.0)
+    for index in range(24):
+        _append_room_event(
+            store,
+            room_id="room-1",
+            event_id=f"user-tail-{index}",
+            kind="message.user",
+            actor={"kind": "user", "id": "desktop"},
+            payload={"text": f"tail {index}", "thread_id": "thread-1"},
+        )
+
+    room = hosted_rooms.room_state(store, placement="profile", room_id="room-1")
+    snapshot = service._policy_snapshot(room)
+    assert len(snapshot.events) == 24
+    assert {event["kind"] for event in snapshot.events} == {"message.user"}
+    discussion.plan_next_task(
+        room,
+        snapshot.events,
+        local_profiles=service.local_profiles(),
+        initial_watermarks=snapshot.watermarks,
+    )
+
+def test_service_derives_room_deadline_from_agent_timeout(tmp_path: Path, monkeypatch, store):
+    monkeypatch.setenv("HERMES_AGENT_TIMEOUT", "90")
+
+    service = HostedRoomService(_server(), store=store, placement="profile")
+
+    assert service.runtime.turn_timeout_seconds == 120.0
+
+def test_service_publishes_deferred_turn_continues_and_retries_new_generation(
+    tmp_path: Path, store,
+):
+    now = [100.0]
+
+    def clock():
+        return now[0]
+
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    service.rpc = _FakeRPC()
+    service.runtime.rpc = service.rpc
+    service.runtime.clock = clock
+    service.runtime.lease_ttl_seconds = 30
+    service.runtime.indeterminate_defer_seconds = 5
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Resilient room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "default"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    service.send(
+        room_id="room-1",
+        event_id="user-resilience",
+        payload={"text": "Check this", "thread_id": "thread-1"},
+    )
+    first = driver.list_tasks(store, placement="profile", room_id="room-1", status="queued")[0]
+    old_lease = driver.acquire_lease(
+        store, placement="profile",
+        room_id="room-1",
+        gateway_id=service.bindings()[0].gateway_id,
+        authority_epoch=1,
+        process_generation="offline-member",
+        ttl_seconds=1,
+        clock=clock,
+    )
+    old_attempt = driver.start_task(
+        store,
+        first["identity"],
+        old_lease, placement="profile",
+        expected_cancel_generation=0,
+        clock=clock,
+    )
+
+    now[0] = 102.0
+    binding = service.bindings()[0]
+    service.runtime._process_room(binding)
+    now[0] = 108.0
+    service.runtime._process_room(binding)
+
+    events = service._events("room-1")
+    deferred = next(event for event in events if event["kind"] == "turn.deferred")
+    assert deferred["payload"]["task_id"] == first["identity"].task_id
+    assert deferred["payload"]["execution_generation"] == 1
+    assert any(
+        event["kind"] == "message.member" and event["payload"]["member_id"] == "ops"
+        for event in events
+    )
+
+    requeued = service.retry_room_task(
+        "room-1",
+        task_id=first["identity"].task_id,
+    )
+    assert requeued["status"] == "queued"
+    lease = service.runtime._leases["room-1"]
+    retried = driver.start_task(
+        store,
+        first["identity"],
+        lease, placement="profile",
+        expected_cancel_generation=0,
+        clock=clock,
+    )
+    assert retried.execution_generation == old_attempt.execution_generation + 1
+
+def test_stop_fence_prevents_the_next_room_member_from_starting(
+    tmp_path: Path, monkeypatch, store
+):
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    monkeypatch.setattr(service, "local_profiles", lambda: ("default", "ops"))
+    service.create_room(
+        room_id="room-1",
+        name="Release room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    service.send(
+        room_id="room-1",
+        event_id="user-1",
+        payload={"text": "Inspect the release", "thread_id": "thread-1"},
+    )
+    assert len(driver.list_tasks(store, placement="profile", room_id="room-1")) == 1
+
+    assert service.stop_room("room-1", cancel_id="stop-1") == 1
+    service.prepare_room(service.bindings()[0])
+
+    tasks = driver.list_tasks(store, placement="profile", room_id="room-1")
+    assert len(tasks) == 1
+    assert tasks[0]["status"] == "cancelled"
+    assert any(
+        event["kind"] == "room.stop_requested" for event in service._events("room-1")
+    )
+
+def test_acknowledged_stop_refuses_to_disband_while_exact_turn_is_still_running(
+    tmp_path: Path, store,
+):
+    class PendingStopRPC(_FakeRPC):
+        def __init__(self) -> None:
+            super().__init__()
+            self.active_task_id = None
+
+        def info(self, *, profile, session_id, source):
+            return {"active": True, "task_id": self.active_task_id}
+
+        def interrupt(self, *, profile, session_id, source, expected_task_id):
+            return None
+
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    rpc = PendingStopRPC()
+    service.rpc = rpc
+    service.runtime.rpc = rpc
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Release room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    service.send(
+        room_id="room-1",
+        event_id="user-1",
+        payload={"text": "@ops inspect", "thread_id": "thread-1"},
+    )
+    task = driver.list_tasks(store, placement="profile", room_id="room-1", status="queued")[0]
+    binding = service.bindings()[0]
+    lease = driver.acquire_lease(
+        store, placement="profile",
+        room_id="room-1",
+        gateway_id=binding.gateway_id,
+        authority_epoch=binding.authority_epoch,
+        process_generation="worker",
+        ttl_seconds=30,
+        clock=time.time,
+    )
+    driver.start_task(
+        store,
+        task["identity"],
+        lease, placement="profile",
+        expected_cancel_generation=0,
+        clock=time.time,
+    )
+    rpc.sessions[("ops", "Group: room-1")] = {"session_id": "ops-session"}
+    rpc.active_task_id = task["identity"].task_id
+
+    with pytest.raises(RuntimeError, match="still stopping"):
+        service.stop_room(
+            "room-1",
+            cancel_id="stop-1",
+            require_acknowledged=True,
+        )
+
+    stopping = driver.get_task(store, task["identity"], placement="profile")
+    assert stopping["status"] == "stopping"
+    assert stopping["cancel_id"] == "stop-1"
+
+def test_local_pending_approval_requires_exact_task_generation_and_request(
+    tmp_path: Path, store,
+):
+    class ApprovalRPC(_FakeRPC):
+        def __init__(self) -> None:
+            super().__init__()
+            self.approvals = []
+
+        def approve(self, *, session_id, request_id, choice):
+            self.approvals.append((session_id, request_id, choice))
+            return {"resolved": 1}
+
+    service = HostedRoomService(_server(), store=store, placement="profile")
+    rpc = ApprovalRPC()
+    service.rpc = rpc
+    service.runtime.rpc = rpc
+    service.local_profiles = lambda: ("default", "ops")
+    service.create_room(
+        room_id="room-1",
+        name="Release room",
+        members=[
+            {"member_id": "default", "profile": "default", "handle": "hermes"},
+            {"member_id": "ops", "profile": "ops", "handle": "ops"},
+        ],
+    )
+    service.send(
+        room_id="room-1",
+        event_id="user-1",
+        payload={"text": "@ops inspect", "thread_id": "thread-1"},
+    )
+    task = driver.list_tasks(store, placement="profile", room_id="room-1", status="queued")[0]
+    binding = service.bindings()[0]
+    lease = driver.acquire_lease(
+        store, placement="profile",
+        room_id="room-1",
+        gateway_id=binding.gateway_id,
+        authority_epoch=binding.authority_epoch,
+        process_generation="worker",
+        ttl_seconds=30,
+        clock=time.time,
+    )
+    driver.start_task(
+        store,
+        task["identity"],
+        lease, placement="profile",
+        expected_cancel_generation=0,
+        clock=time.time,
+    )
+    task = driver.get_task(store, task["identity"], placement="profile")
+    service.runtime._report_pending_action(
+        task,
+        session_id="ops-session",
+        info={
+            "pending_approval": {
+                "request_id": "approval-1",
+                "choices": ["once", "always", "deny"],
+            }
+        },
+    )
+
+    action = service.status("room-1")["pending_actions"][0]
+    assert action["member_id"] == "ops"
+    assert action["approval"]["choices"] == ["once", "deny"]
+    with pytest.raises(RuntimeError, match="no longer pending"):
+        service.approve_room_task(
+            "room-1",
+            member_id="ops",
+            task_id=task["identity"].task_id,
+            execution_generation=1,
+            choice="once",
+            request_id="wrong-request",
+        )
+
+    assert service.approve_room_task(
+        "room-1",
+        member_id="ops",
+        task_id=task["identity"].task_id,
+        execution_generation=1,
+        choice="once",
+        request_id="approval-1",
+    ) == {"resolved": 1}
+    assert rpc.approvals == [("ops-session", "approval-1", "once")]
+    assert service.status("room-1")["pending_actions"] == []

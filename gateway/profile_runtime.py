@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from hermes_cli.config_backend import (
     read_config_doc,
     version_token,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -58,7 +61,11 @@ def load_profile_config(profile_home: Path) -> dict[str, Any]:
     try:
         loaded = read_config_doc(config_path) or {}
         return loaded if isinstance(loaded, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "profile config read failed (%s); using empty config", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
         return {}
 
 

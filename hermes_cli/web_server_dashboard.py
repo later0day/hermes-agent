@@ -5,6 +5,7 @@ import asyncio
 import logging
 import json
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -17,6 +18,7 @@ from starlette._utils import get_route_path
 from starlette.requests import HTTPConnection
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from hermes_cli.config import cfg_get, get_process_hermes_home
 from utils import env_var_enabled
@@ -285,9 +287,76 @@ def mount_spa(application: FastAPI):
             asset_files[directory] = _ImmutableAssetFiles(directory=directory, check_dir=False)
         await asset_files[directory](scope, receive, send)
 
+    documentation_text_paths = re.compile(r'("|url=|url\(["\']?)/documentation(?=[/"\'\\?#)])')
+    documentation_text_suffixes = {".html", ".js", ".css", ".json", ".txt", ".xml", ".svg", ".map"}
+
+    class _DocumentationFiles(StaticFiles):
+        async def get_response(self, path: str, scope):
+            connection = HTTPConnection(scope)
+            prefix = _normalise_prefix(connection.headers.get("x-forwarded-prefix"))
+            if prefix:
+                scope = dict(scope)
+                scope["headers"] = [
+                    (name, value) for name, value in scope["headers"]
+                    if name not in {b"if-none-match", b"if-modified-since"}
+                ]
+            response = await super().get_response(path, scope)
+            headers = dict(response.headers)
+            vary = {item.strip().lower() for item in headers.get("vary", "").split(",") if item.strip()}
+            vary.add("x-forwarded-prefix")
+            headers["vary"] = ", ".join(sorted(vary))
+            response.headers["vary"] = headers["vary"]
+            if not prefix:
+                return response
+            if response.status_code in {301, 302, 303, 307, 308}:
+                redirect = urlsplit(headers.get("location", ""))
+                if redirect.path == "/documentation" or redirect.path.startswith("/documentation/"):
+                    headers["location"] = prefix + redirect.path
+                    if redirect.query:
+                        headers["location"] += "?" + redirect.query
+                    if redirect.fragment:
+                        headers["location"] += "#" + redirect.fragment
+                return Response(status_code=response.status_code, headers=headers)
+            file_path = Path(getattr(response, "path", ""))
+            if response.status_code not in {200, 404} or file_path.suffix not in documentation_text_suffixes:
+                return response
+            content = documentation_text_paths.sub(
+                lambda match: match.group(1) + prefix + "/documentation",
+                await asyncio.to_thread(file_path.read_text, encoding="utf-8-sig"))
+            for name in ("content-length", "etag", "accept-ranges"):
+                headers.pop(name, None)
+            headers["content-length"] = str(len(content.encode("utf-8")))
+            return Response(
+                content=b"" if scope["method"] == "HEAD" else content,
+                status_code=response.status_code,
+                headers=headers,
+            )
+
+    documentation_files: dict[Path, StaticFiles] = {}
+
+    async def serve_documentation(scope, receive, send):
+        directory = web_dist() / "documentation"
+        if directory not in documentation_files:
+            documentation_files[directory] = _DocumentationFiles(
+                directory=directory, html=True, check_dir=False)
+        await documentation_files[directory](scope, receive, send)
+
     from hermes_cli.webapp_previews import mount_preview_assets
     mount_preview_assets(application)
     application.mount("/assets", serve_assets, name="assets")
+
+    @application.api_route("/documentation", methods=["GET", "HEAD"])
+    async def serve_documentation_root(request: Request):
+        prefix = _normalise_prefix(request.headers.get("x-forwarded-prefix"))
+        location = f"{prefix}/documentation/"
+        if request.scope.get("query_string"):
+            location += "?" + request.scope["query_string"].decode("latin-1")
+        return Response(status_code=307, headers={
+            "location": location,
+            "vary": "X-Forwarded-Prefix",
+        })
+
+    application.mount("/documentation", serve_documentation, name="documentation")
 
     @application.get("/{full_path:path}")
     async def serve_spa(full_path: str, request: Request):

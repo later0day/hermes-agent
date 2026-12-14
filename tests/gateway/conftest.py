@@ -715,6 +715,7 @@ def api(owner, tmp_path, monkeypatch):
     adapter = APIServerAdapter(PlatformConfig(enabled=True))
     adapter.gateway_runner = owner.runner
     adapter._session_db = owner.persistence
+    owner.runner._persist_active_agents = lambda: None
     owner.runner._adapter_for_source = lambda source: adapter
     yield adapter
     adapter._response_store.close()

@@ -102,10 +102,10 @@ def is_stall_guard_repeatable(tool_name: str) -> bool:
     if tool_name.startswith("mcp__"):
         try:
             from tools.mcp.manager import mcp_tool_raw_name
-            raw_name = mcp_tool_raw_name(tool_name)
-            return isinstance(raw_name, str) and raw_name.endswith(_STALL_GUARD_REPEATABLE_SUFFIXES)
-        except Exception:
+        except ImportError:
             return False
+        raw_name = mcp_tool_raw_name(tool_name)
+        return isinstance(raw_name, str) and raw_name.endswith(_STALL_GUARD_REPEATABLE_SUFFIXES)
     return False
 
 
@@ -458,9 +458,9 @@ class ToolCallGuardrailController:
         if tool_name.startswith("mcp__"):
             try:
                 from tools.mcp.manager import is_mcp_tool_read_only
-                return is_mcp_tool_read_only(tool_name) is True
-            except Exception:
+            except ImportError:
                 return False
+            return is_mcp_tool_read_only(tool_name) is True
         return self._is_idempotent(tool_name)
 
     def after_call(

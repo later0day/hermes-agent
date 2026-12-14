@@ -678,6 +678,9 @@ def test_reused_current_pid_does_not_keep_a_previous_incarnations_fetch_lock(
         current = update_receipt._current.get()
         current.data.update(pid=os.getpid(), pid_create_time=recorded_ct,
                             writer_pid=os.getpid(), writer_create_time=recorded_ct)
+        for boot_key in ("pid_boot_start", "writer_boot_start"):
+            if current.data.get(boot_key) is not None:
+                current.data[boot_key] += recorded_ct - ct
         started = datetime.fromisoformat(current.data["started_at"]) - timedelta(seconds=5)
         current.data["started_at"] = started.isoformat()
         payload = (json.dumps(current.data) + "\n").encode("utf-8")

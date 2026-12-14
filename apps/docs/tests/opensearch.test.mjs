@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,6 +37,22 @@ test('the Chinese descriptor localizes search while sharing the canonical icon',
     '<Image width="16" height="16" type="image/x-icon">https://hermesagent.com/docs/img/favicon.ico</Image>',
   ));
   assert.ok(xml.includes('<moz:SearchForm>https://hermesagent.com/docs/zh-Hans</moz:SearchForm>'));
+});
+
+test('embedded descriptors keep official-host metadata on the official docs mount', () => {
+  const source = `
+    import { openSearchXml } from './scripts/opensearch.mjs';
+    const xml = openSearchXml('en');
+    if (xml.includes('https://hermesagent.com/documentation/')) throw new Error(xml);
+    if (!xml.includes('https://hermesagent.com/docs/img/favicon.ico')) throw new Error(xml);
+    if (!xml.includes('https://hermesagent.com/docs/opensearch.xml')) throw new Error(xml);
+  `;
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '--eval', source], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('writeOpenSearch publishes both descriptors and reports the files it wrote', (t) => {

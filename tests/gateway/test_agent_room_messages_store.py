@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 
 import pytest
@@ -14,6 +15,52 @@ def store(tmp_path):
     s = AgentRoomMessagesStore(tmp_path / "msgs.sqlite")
     yield s
     s.close()
+
+
+def test_close_is_repeatable(store):
+    assert store.close() is None
+    assert store.close() is None
+    with pytest.raises(sqlite3.ProgrammingError):
+        store.count("room1")
+
+
+@pytest.mark.parametrize("error_type", [sqlite3.Error, sqlite3.OperationalError, sqlite3.ProgrammingError])
+def test_close_sqlite_errors_are_best_effort(store, monkeypatch, error_type):
+    class CloseErrorConnection(sqlite3.Connection):
+        def close(self):
+            super().close()
+            raise error_type("sqlite close failed")
+
+    connection = sqlite3.connect(":memory:", factory=CloseErrorConnection)
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(store, "_conn", connection)
+            assert store.close() is None
+            assert store.close() is None
+            with pytest.raises(sqlite3.ProgrammingError):
+                store.count("room1")
+    finally:
+        sqlite3.Connection.close(connection)
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, AttributeError])
+def test_close_unrelated_errors_propagate(store, monkeypatch, error_type):
+    error = error_type("connection programming error")
+
+    class CloseErrorConnection(sqlite3.Connection):
+        def close(self):
+            super().close()
+            raise error
+
+    connection = sqlite3.connect(":memory:", factory=CloseErrorConnection)
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(store, "_conn", connection)
+            with pytest.raises(error_type) as raised:
+                store.close()
+            assert raised.value is error
+    finally:
+        sqlite3.Connection.close(connection)
 
 
 def test_append_returns_row_with_sequence(store):

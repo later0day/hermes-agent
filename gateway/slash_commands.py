@@ -891,7 +891,8 @@ class GatewaySlashCommandsMixin(
             label = t(f"gateway.voice.label_{mode}") if mode in ("off", "voice_only", "all") else mode
             lines = [t("gateway.voice.status_mode", label=label)]
             guild_id = self._get_guild_id(event)  # append voice channel info if connected
-            info = adapter.get_voice_channel_info(guild_id) if guild_id and hasattr(adapter, "get_voice_channel_info") else None
+            channel_info = getattr(adapter, "get_voice_channel_info", None)
+            info = channel_info(guild_id) if guild_id and callable(channel_info) else None
             if info:
                 lines += [t("gateway.voice.status_channel", channel=info['channel_name']),
                           t("gateway.voice.status_participants", count=info['member_count'])]

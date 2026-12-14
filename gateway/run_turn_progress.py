@@ -159,6 +159,8 @@ def publish_worker_tool_event(authority, session_id, generation, frame) -> bool:
 
 
 class GatewayTurnProgressMixin:
+    if TYPE_CHECKING:
+        _ctx: TurnContext
 
     def _skip_discord_voice_consult_text_progress(self) -> bool:
         """True when this turn is a Grok Voice hand-off whose text stays out of the bound channel

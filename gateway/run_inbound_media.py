@@ -97,7 +97,6 @@ def durable_user_text(event: Any, message_text: Any) -> Any:
     (``strip_discord_triggering_note``) and this event's vision note swapped for
     ``@image:<path>`` refs, the form Desktop and Mobile render as a thumbnail under the typed
     text. Both notes keep riding ``message_text`` and so the replay-only ``api_content`` sidecar."""
-    from gateway.run_inbound import strip_discord_triggering_note
     text = strip_discord_triggering_note(event, message_text)
     vision = getattr(event, "_gateway_vision_note", None)
     if not vision or not isinstance(text, str) or vision[0] not in text:

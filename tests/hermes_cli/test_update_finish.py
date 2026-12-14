@@ -248,7 +248,8 @@ def completion(tmp_path, monkeypatch):
     '''))
     def run(fault=""):
         return subprocess.run([str(python), "-I", "-B", str(runner), str(context), str(result), fault],
-                              cwd=tmp_path, env=env, capture_output=True, text=True, timeout=90, check=False)
+                              cwd=tmp_path, env={**env, "PATH": os.environ["PATH"]},
+                              capture_output=True, text=True, timeout=90, check=False)
     return source, home / ".hermes", request, context, result, run
 
 
@@ -376,7 +377,7 @@ def test_missing_desktop_observation_uses_installed_products(completion, capture
     assert json.loads(result.read_text())["receipt_handled"] is True
 
 
-def _pnpm_graph(source):
+def _pnpm_graph(source, monkeypatch):
     # Use the same prepared compilers as the JS builder acceptance suite,
     # while pnpm itself installs a tiny, entirely local workspace graph.
     tools = {}
@@ -432,17 +433,39 @@ def _pnpm_graph(source):
         "types": [], "noEmit": True}, "include": ["src"]}))
     _put(source, "web/vite.config.ts", "export default {};\n")
     _put(source, "web/public/favicon.ico", "prepared icon input")
+    # Documentation has its own real-build lane; this fixture keeps the real web compiler.
+    npm = _put(source.parent, "bin/npm", f'''#!{node}
+import path from 'node:path';
+if (process.argv.slice(2).join(' ') !== 'ci' || path.basename(process.cwd()) !== 'docs')
+  throw new Error('Only prepared Documentation dependencies are supported');
+''')
+    npm.chmod(0o755)
+    monkeypatch.setenv("PATH", str(npm.parent) + os.pathsep + os.environ["PATH"])
+    _put(source, "apps/docs/package-lock.json", "{}")
+    _put(source, "apps/docs/scripts/prebuild.mjs", "")
+    _put(source, "apps/docs/scripts/postbuild.mjs", "")
+    _put(source, "apps/docs/node_modules/next/package.json", json.dumps({
+        "type": "module", "bin": {"next": "bin/next.js"}}))
+    _put(source, "apps/docs/node_modules/next/bin/next.js", '''
+import { mkdirSync, writeFileSync } from 'node:fs';
+if (process.argv.at(-1) !== 'build') throw new Error('Next must build');
+if (process.env.HERMES_DOCS_BASE_PATH !== '/documentation' ||
+    process.env.NEXT_PUBLIC_DOCS_BASE_PATH !== '/documentation')
+  throw new Error('Wrong Documentation base path');
+mkdirSync('out', { recursive: true });
+writeFileSync('out/index.html', '<h1>Prepared Documentation</h1>');
+''')
     return node
 
 
 @pytest.mark.platforms("posix")
-def test_selected_child_builds_and_finalizes_under_parent_lock(completion):
+def test_selected_child_builds_and_finalizes_under_parent_lock(completion, monkeypatch):
     from hermes_cli.config_defaults import DEFAULT_CONFIG
     from hermes_cli.update_lock import UpdateLock
     import hermes_yaml
 
     source, home, request, context, result, run = completion
-    node = _pnpm_graph(source)
+    node = _pnpm_graph(source, monkeypatch)
     before = context.read_bytes()
     with UpdateLock() as lock:
         assert lock.acquired
@@ -453,7 +476,8 @@ def test_selected_child_builds_and_finalizes_under_parent_lock(completion):
     built = subprocess.run([node, str(source / "ui-tui/dist/entry.js")],
                            capture_output=True, text=True, check=True)
     assert built.stdout.strip() == "compiled local graph"
-    assert (source / "hermes_cli/web_dist/index.html").is_file()
+    assert (source / "hermes_cli/web_dist/index.html").is_file(), child.stdout + child.stderr
+    assert (source / "hermes_cli/web_dist/documentation/index.html").read_text() == "<h1>Prepared Documentation</h1>"
     assert any("compiled local graph" in p.read_text() for p in (source / "hermes_cli/web_dist/assets").glob("*.js"))
     assert (source / "node_modules/.hermes-node-deps").is_file()
     environment = json.loads((source / "build-environment.json").read_text())
@@ -481,7 +505,7 @@ def test_selected_child_builds_and_finalizes_under_parent_lock(completion):
 
 
 @pytest.mark.platforms("posix")
-def test_real_compiler_failure_is_owed_build_and_completion_continues(completion):
+def test_real_compiler_failure_is_owed_build_and_completion_continues(completion, monkeypatch):
     """Contract C3 for the historical takeover child: the code is committed, so a failed product
     build is an owed ``build`` follow-up, never a failed update. Maintenance (config migration)
     and the fleet restart still run, the exit is 0, and the tail stays pending until it builds."""
@@ -490,13 +514,13 @@ def test_real_compiler_failure_is_owed_build_and_completion_continues(completion
     import hermes_yaml
 
     source, home, request, context, result, run = completion
-    _pnpm_graph(source)
+    _pnpm_graph(source, monkeypatch)
     # A real TypeScript error: dependency installation and TUI succeed; the web product fails.
     _put(source, "web/src/main.ts", "const broken: string = 42; document.body.textContent = broken;\n")
     context_before = context.read_bytes()
     child = run()
     assert child.returncode == 0, child.stdout + child.stderr
-    assert "TypeScript build failed" in child.stdout + child.stderr
+    assert "TypeScript build failed" in child.stdout + child.stderr, child.stdout + child.stderr
     assert (source / "lifecycle-python.json").is_file()
     assert (source / "ui-tui/dist/entry.js").is_file()
     assert not (source / "hermes_cli/web_dist/index.html").exists()

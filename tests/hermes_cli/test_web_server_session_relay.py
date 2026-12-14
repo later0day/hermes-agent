@@ -443,7 +443,7 @@ class TestSwitch:
         monkeypatch.setattr(relay_mod, "attach_only_reason", lambda: None)
         app = SimpleNamespace(state=SimpleNamespace())
         relays = mode == "gateway"
-        assert relay_mod._relay_wanted(app) is relays and relay_mod.hosted_rooms_on_gateway(app) is relays
+        assert relay_mod._relay_wanted(app) is relays
         assert (relay_mod.start_session_relay(app) is not None) is relays
 
     @pytest.mark.real_sessions_mode
@@ -699,14 +699,46 @@ class TestAttachOnlyHostsKeepChatting:
         assert not relay_mod._local_owner(GatewayDiscovery("absent", reason_code="profile_runs_elsewhere"))
 
 
-class TestHostedRoomsStayWithTheGateway:
-    """With the relay on, hosted Bot rooms over ``/api/ws`` reach the gateway, which runs its own
-    ``HostedRoomService``: serve must not start a second one beside it. An attach-only host keeps it,
-    since there serve may be the only owner while no gateway runs."""
+class TestHostedRoomsOwnership:
+    """Session relay and Rooms ownership are separate: only an explicit handoff moves Rooms to the gateway."""
 
     @staticmethod
-    def _boot(monkeypatch, *, mode: str, attach_only: str | None) -> list[str]:
+    def _predicate(monkeypatch, *, mode: str, attach_only: str | None, rooms: dict,
+                   state: dict | None = None) -> bool:
+        from hermes_cli import config_effective
+        monkeypatch.setattr(relay_mod, "sessions_mode", lambda: mode)
+        monkeypatch.setattr(relay_mod, "attach_only_reason", lambda home=None: attach_only)
+        monkeypatch.setattr(config_effective, "load_user_config_effective", lambda: {"hosted_rooms": rooms})
+        for key in ("HERMES_DESKTOP", "HERMES_DASHBOARD_SESSION_TOKEN"):
+            monkeypatch.delenv(key, raising=False)
+        app = SimpleNamespace(state=SimpleNamespace(**(state or {})))
+        return relay_mod.hosted_rooms_on_gateway(app)
+
+    @pytest.mark.parametrize("rooms", [{}, {"gateway_handoff": False}])
+    def test_gateway_relay_keeps_rooms_local_without_explicit_handoff(self, monkeypatch, rooms):
+        assert self._predicate(monkeypatch, mode="gateway", attach_only=None, rooms=rooms) is False
+
+    def test_gateway_relay_with_handoff_owns_rooms_on_the_gateway(self, monkeypatch):
+        assert self._predicate(
+            monkeypatch, mode="gateway", attach_only=None, rooms={"gateway_handoff": True}) is True
+
+    def test_attach_only_keeps_rooms_local_even_with_handoff(self, monkeypatch):
+        assert self._predicate(
+            monkeypatch, mode="gateway", attach_only="managed_install", rooms={"gateway_handoff": True}) is False
+
+    @pytest.mark.parametrize("mode, state", [
+        ("legacy", {}),
+        ("gateway", {"session_authority": object()}),
+        ("gateway", {"gateway_runner": object()}),
+    ])
+    def test_without_relay_or_with_local_authority_rooms_stay_local(self, monkeypatch, mode, state):
+        assert self._predicate(
+            monkeypatch, mode=mode, attach_only=None, rooms={"gateway_handoff": True}, state=state) is False
+
+    @staticmethod
+    def _boot(monkeypatch, *, mode: str, attach_only: str | None, handoff: bool) -> list[str]:
         import hermes_cli.web_server as web_server_mod
+        from gateway import hosted_rooms_gateway_import
         from tui_gateway import methods_groups
         started: list[str] = []
         monkeypatch.setattr(web_server_mod, "_warm_gateway_module", lambda: None)
@@ -715,6 +747,7 @@ class TestHostedRoomsStayWithTheGateway:
         monkeypatch.setattr(methods_groups, "stop_hosted_room_service", lambda **_kwargs: True)
         monkeypatch.setattr(relay_mod, "sessions_mode", lambda: mode)
         monkeypatch.setattr(relay_mod, "attach_only_reason", lambda home=None: attach_only)
+        monkeypatch.setattr(hosted_rooms_gateway_import, "handoff_enabled", lambda: handoff)
         monkeypatch.setattr(relay_mod.SessionRelay, "start", lambda self: None)
         for key in ("HERMES_DESKTOP", "HERMES_DASHBOARD_SESSION_TOKEN"):
             monkeypatch.delenv(key, raising=False)
@@ -722,12 +755,17 @@ class TestHostedRoomsStayWithTheGateway:
             pass
         return started
 
-    def test_the_relay_leaves_hosted_rooms_to_the_gateway(self, monkeypatch):
-        assert self._boot(monkeypatch, mode="gateway", attach_only=None) == []
+    def test_relay_with_handoff_leaves_hosted_rooms_to_the_gateway(self, monkeypatch):
+        assert self._boot(monkeypatch, mode="gateway", attach_only=None, handoff=True) == []
 
-    @pytest.mark.parametrize("mode, attach_only", [("legacy", None), ("gateway", "managed_install")])
-    def test_without_the_relay_or_on_an_attach_only_host_serve_runs_them(self, monkeypatch, mode, attach_only):
-        assert self._boot(monkeypatch, mode=mode, attach_only=attach_only) == ["rooms"]
+    @pytest.mark.parametrize("mode, attach_only, handoff", [
+        ("gateway", None, False),
+        ("legacy", None, True),
+        ("gateway", "managed_install", True),
+    ])
+    def test_lifespan_runs_rooms_for_every_local_ownership_case(self, monkeypatch, mode, attach_only, handoff):
+        assert self._boot(
+            monkeypatch, mode=mode, attach_only=attach_only, handoff=handoff) == ["rooms"]
 
 
 class TestOlderClientsPrompts:

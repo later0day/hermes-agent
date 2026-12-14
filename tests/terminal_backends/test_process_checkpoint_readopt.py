@@ -162,7 +162,7 @@ class TestCheckpointReadopt:
                 "notify_on_complete": True,
             }]))
             monkeypatch.setattr(
-                "terminal_backends.process_registry._checkpoint_path", lambda: checkpoint
+                "terminal_backends.process_registry_checkpoint._checkpoint_path", lambda: checkpoint
             )
             monkeypatch.setattr(
                 ProcessRegistry, "_safe_host_start_time", staticmethod(lambda _pid: None)
@@ -198,7 +198,7 @@ class TestCheckpointReadopt:
             }]))
             stopped = []
             monkeypatch.setattr(
-                "terminal_backends.process_registry._checkpoint_path", lambda: checkpoint
+                "terminal_backends.process_registry_checkpoint._checkpoint_path", lambda: checkpoint
             )
             monkeypatch.setattr(
                 "terminal_backends.process_registry_checkpoint._stop_systemd_unit",

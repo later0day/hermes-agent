@@ -19,7 +19,8 @@ from persistence.core.errors import AuthorityRefusal
 ADOPT = frozenset({"worker:adopt"})
 
 class _Authority:
-    profile_id, epoch, runner = "p", 7, None
+    profile_id, epoch = "p", 7
+    runner = types.SimpleNamespace(_run_in_executor_with_context=asyncio.to_thread)
 
     def __init__(self):
         self.retired, self.sessions = False, {}
@@ -51,15 +52,15 @@ class _Store:
         writes = self.writes
 
         class Workers:
-            def persist_operation(self, **kw):
-                writes.append(kw["execution_id"])
-                return {"value": kw["execution_id"]}
-
             def reserve_child(self, **kw):
                 writes.append(kw["execution_id"])
                 return types.SimpleNamespace(child=None, refused="caps")
 
         class Aio:
+            async def persist_operation(self, **kw):
+                writes.append(kw["execution_id"])
+                return {"value": kw["execution_id"]}
+
             async def adopt(self, **kw):
                 writes.append(kw["execution_id"])
                 return _Row(kw["execution_id"])

@@ -270,7 +270,7 @@ def test_registered_in_tool_registry():
     ``registry.register(...)`` uncomment, but until then it must not
     show up in the observer's tool definitions at all."""
     from tools.registry import registry as _reg_singleton
-    from toolsets import resolve_toolset
+    from tools.toolsets import resolve_toolset
     import tools.room_decompose_tool
     import tools.room_router_tool
 
@@ -311,7 +311,7 @@ def test_toolset_registration():
     decompose_and_route remains a standalone, directly-callable tool
     (test_full_dag_roundtrip above) but is no longer part of the
     observer's toolset."""
-    from toolsets import resolve_toolset
+    from tools.toolsets import resolve_toolset
     tool_names = resolve_toolset("room_observer")
     assert "route_to_member" in tool_names
     assert "decompose_and_route" not in tool_names

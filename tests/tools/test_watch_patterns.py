@@ -232,7 +232,7 @@ class TestCheckpointPersistence:
 
     def test_watch_patterns_recovery(self, registry, tmp_path, monkeypatch):
         """watch_patterns survives checkpoint recovery."""
-        import terminal_backends.process_registry as pr_mod
+        import terminal_backends.process_registry_checkpoint as pr_mod
         checkpoint = tmp_path / "processes.json"
         checkpoint.write_text(json.dumps([{
             "session_id": "proc_recovered",

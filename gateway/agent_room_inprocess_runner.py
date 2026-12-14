@@ -31,8 +31,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Optional
+
+from agent.prepared_scopes import prepared_for, remember_prepared, scope_generation
+from agent.runtime_scope import bind_state, scope_for_profile
+from agent.secret_scope import current_secret_scope
+from terminal_backends.terminal_scope import get_terminal_scope
 
 from gateway.agent_room_router import AgentRoomRouter, ClassifierResult
 from gateway.agent_room_store import AgentRoom, AgentRoomStore
@@ -66,7 +72,11 @@ def _default_home_model() -> str:
         if isinstance(model_cfg, str):
             return model_cfg
         return str(model_cfg.get("default") or model_cfg.get("model") or "")
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "inproc: default model config unavailable (%s)", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
         return ""
 
 
@@ -106,7 +116,11 @@ def _read_member_desc(name: str) -> str:
         from hermes_cli.profiles import read_profile_meta, get_profile_dir
         meta = read_profile_meta(get_profile_dir(name))
         return str(meta.get("description") or "")
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "inproc: member description unavailable (%s)", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
         return ""
 
 
@@ -134,11 +148,14 @@ def _lock_agent_tools(agent: Any, toolsets: list[str]) -> None:
     try:
         import tools.room_router_tool
         import tools.room_decompose_tool
-    except Exception as exc:
-        logger.warning("inproc: room tool import failed: %s", exc)
+    except ImportError as exc:
+        logger.warning(
+            "inproc: room tool import failed (%s)", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
 
-    from model_tools import get_tool_definitions
-    from toolsets import resolve_toolset as _resolve_ts
+    from tools.schemas import get_tool_definitions
+    from tools.toolsets import resolve_toolset as _resolve_ts
 
     allowed: set = set()
     for ts in toolsets:
@@ -191,8 +208,11 @@ def _lock_agent_tools(agent: Any, toolsets: list[str]) -> None:
         agent.valid_tool_names = {
             t["function"]["name"] for t in locked
         }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "inproc: observer tool-name lock failed (%s)", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
     logger.info(
         "inproc: observer tools locked to %d schemas: %s",
         len(locked),
@@ -232,15 +252,21 @@ def _lock_agent_tools_to_none(agent: Any) -> None:
     agent.tools = _NoTools()
     try:
         agent.valid_tool_names = set()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "inproc: member tool-name lock failed (%s)", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
     # Belt-and-suspenders: some run loops consult these flags to decide
     # whether to send a tools array / tool_choice at all.
     for attr in ("enabled_toolsets", "toolsets"):
         try:
             setattr(agent, attr, [])
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "inproc: member tool flag lock failed (%s)", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
     logger.info("inproc: member tools locked to NONE (conversation-only turn)")
 
 
@@ -269,29 +295,20 @@ def _run_agent_blocking(
     tool_choice=auto. The text-form fallback parser stays as a safety net.
     """
     home = _profile_home(profile)
-    from hermes_constants import set_hermes_home_override, reset_hermes_home_override
-    from hermes_cli.env_loader import hydrate_profile_secret_sources
-    from agent.secret_scope import (
-        build_profile_secret_scope,
-        set_secret_scope,
-        reset_secret_scope,
-    )
+    from agent.runtime_scope import bind_profile_scope, bind_terminal_policy
+    from terminal_backends.terminal_scope import get_terminal_scope, TerminalPolicyRefusal
 
-    hydrate_profile_secret_sources(home)
-    home_tok = set_hermes_home_override(str(home))
-    sec_tok = set_secret_scope(build_profile_secret_scope(home))
-    # Scope file/terminal operations to the profile's own workspace so a
-    # member turn that writes files can't pollute the repo cwd (file_tools
-    # resolves relative paths against TERMINAL_CWD). Restored in finally.
-    import os as _os
-    workspace = home / "workspace"
-    try:
+    # Executor threads do not inherit the caller's profile ContextVars.
+    with bind_profile_scope(home), ExitStack() as terminal_bindings:
+        workspace = home / "workspace"
         workspace.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
-    _prev_terminal_cwd = _os.environ.get("TERMINAL_CWD")
-    _os.environ["TERMINAL_CWD"] = str(workspace)
-    try:
+        policy = get_terminal_scope()
+        # Copying a refusal would erase its fail-closed identity.
+        if not isinstance(policy, TerminalPolicyRefusal):
+            assert policy is not None
+            terminal_bindings.enter_context(bind_terminal_policy(
+                {**policy, "TERMINAL_CWD": str(workspace)}, profile_home=home,
+            ))
         from hermes_cli.config import load_config
         from hermes_cli.runtime_provider import resolve_runtime_provider
         from hermes_cli.fallback_config import get_fallback_chain
@@ -321,7 +338,11 @@ def _run_agent_blocking(
         )
         try:
             fb = get_fallback_chain(cfg)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "inproc: fallback chain unavailable (%s)", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
             fb = None
 
         kwargs: dict[str, Any] = {
@@ -373,15 +394,11 @@ def _run_agent_blocking(
         finally:
             try:
                 agent.close()
-            except Exception:
-                pass
-    finally:
-        reset_secret_scope(sec_tok)
-        reset_hermes_home_override(home_tok)
-        if _prev_terminal_cwd is None:
-            _os.environ.pop("TERMINAL_CWD", None)
-        else:
-            _os.environ["TERMINAL_CWD"] = _prev_terminal_cwd
+            except Exception as close_exc:
+                logger.warning(
+                    "inproc: agent close failed (%s)", type(close_exc).__name__,
+                    exc_info=(type(close_exc), RuntimeError(type(close_exc).__name__), close_exc.__traceback__),
+                )
 
 
 class InProcessRoomRunner:
@@ -404,7 +421,7 @@ class InProcessRoomRunner:
     def _make_router(self, room: AgentRoom) -> AgentRoomRouter:
         store = self._store
         msgs = self._msgs
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         async def _ack_sender(src, text: str):
             return None  # dashboard: no IM ack
@@ -448,7 +465,10 @@ class InProcessRoomRunner:
                 elif decision.target_member:
                     self._persist_observer_route(room.room_id, observer_profile, decision)
             except Exception as exc:
-                logger.warning("inproc: observer decision persist failed: %s", exc)
+                logger.warning(
+                    "inproc: observer decision persist failed (%s)", type(exc).__name__,
+                    exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                )
             return decision
 
         async def _member_dispatcher(member_profile, session_id, _src, hist, msg):
@@ -497,7 +517,10 @@ class InProcessRoomRunner:
                         content=reply,
                     )
                 except Exception as exc:
-                    logger.warning("inproc: member reply persist failed: %s", exc)
+                    logger.warning(
+                        "inproc: member reply persist failed (%s)", type(exc).__name__,
+                        exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                    )
                 self._member_replies[member_profile] = reply
             return reply
 
@@ -531,7 +554,10 @@ class InProcessRoomRunner:
                         content=final,
                     )
                 except Exception as exc:
-                    logger.warning("inproc: synthesis persist failed: %s", exc)
+                    logger.warning(
+                        "inproc: synthesis persist failed (%s)", type(exc).__name__,
+                        exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                    )
                 self._synth_reply = final
             return final
 
@@ -549,32 +575,57 @@ class InProcessRoomRunner:
             members_desc = [(m, _read_member_desc(m)) for m in room_arg.members]
             default_member = room_arg.resolve_default_member()
             observer_profile = room_arg.observer_profile
-            try:
-                _model, _provider = _read_config_model(_profile_home(observer_profile))
-            except Exception:
-                _model, _provider = None, None
+            observer_home = _profile_home(observer_profile)
+            generation = scope_generation()
+            prepared = prepared_for(observer_home)
+            if prepared is None:
+                def _prepare_scope():
+                    with bind_state(scope_for_profile(observer_home)):
+                        secrets = current_secret_scope()
+                        terminal = get_terminal_scope()
+                        assert secrets is not None and terminal is not None
+                        return secrets, terminal
 
-            async def _call_raw(messages):
-                resp = await async_call_llm(
-                    provider=_provider,
-                    model=_model,
-                    messages=messages,
-                    temperature=0.0,
-                    max_tokens=256,
-                    timeout=30,
-                    extra_body={"response_format": {"type": "json_object"}},
-                )
+                prepared = await asyncio.to_thread(_prepare_scope)
+            secrets, terminal = prepared
+            # Explicit prepared state keeps hydration and policy I/O off the loop.
+            with bind_state(scope_for_profile(observer_home), secrets=secrets,
+                            hydrate_secrets=False, terminal_policy=terminal), \
+                    remember_prepared(observer_home, prepared, generation):
                 try:
-                    return resp.choices[0].message.content or ""
-                except Exception:
-                    return ""
+                    _model, _provider = _read_config_model(observer_home)
+                except Exception as exc:
+                    logger.warning(
+                        "inproc: first-hop model config unavailable (%s)", type(exc).__name__,
+                        exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                    )
+                    _model, _provider = None, None
 
-            hop_result = await classify_first_hop(
-                message=msg,
-                members=members_desc,
-                default_member=default_member,
-                call_raw=_call_raw,
-            )
+                async def _call_raw(messages):
+                    resp = await async_call_llm(
+                        provider=_provider,
+                        model=_model,
+                        messages=messages,
+                        temperature=0.0,
+                        max_tokens=256,
+                        timeout=30,
+                        extra_body={"response_format": {"type": "json_object"}},
+                    )
+                    try:
+                        return resp.choices[0].message.content or ""
+                    except (AttributeError, IndexError, TypeError) as exc:
+                        logger.warning(
+                            "inproc: first-hop response content unavailable (%s)", type(exc).__name__,
+                            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                        )
+                        return ""
+
+                hop_result = await classify_first_hop(
+                    message=msg,
+                    members=members_desc,
+                    default_member=default_member,
+                    call_raw=_call_raw,
+                )
             # Persist the routing decision so the room history records WHY
             # this turn was routed the way it was — parity with the observer
             # path's _persist_observer_route. Without this, first-hop-routed
@@ -589,7 +640,10 @@ class InProcessRoomRunner:
                     room_arg.room_id, observer_profile, hop_result, default_member,
                 )
             except Exception as exc:
-                logger.warning("inproc: first-hop route persist failed: %s", exc)
+                logger.warning(
+                    "inproc: first-hop route persist failed (%s)", type(exc).__name__,
+                    exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                )
             return hop_result
 
         return AgentRoomRouter(

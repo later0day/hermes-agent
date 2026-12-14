@@ -290,7 +290,8 @@ def test_two_hosted_agents_are_isolated_by_real_docker(docker_scopes, tmp_path, 
         from terminal_backends.process_registry import ProcessRegistry
 
         checkpoint = tmp_path / "processes.json"
-        monkeypatch.setattr(process_registry_module, "_checkpoint_path", lambda: checkpoint)
+        monkeypatch.setattr("terminal_backends.process_registry_checkpoint._checkpoint_path",
+                            lambda: checkpoint)
         process_registry_module.process_registry._write_checkpoint()
         assert json.loads(checkpoint.read_text(encoding="utf-8")) == []
         assert session_id not in checkpoint.read_text(encoding="utf-8")

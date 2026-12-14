@@ -69,11 +69,11 @@ import { modelPickKey } from '../model-pick-ledger'
 import { fenceRuntimeSnapshotPatch, sessionInfoStatePatch } from '../use-message-stream/utils'
 
 import {
+  committedAnswerOnPage,
   committedReplyCovers,
   isStrictAnswerTextExtension,
   lastFoldedResponseText,
-  livePlaceOnCommittedPage,
-  replyAfterLastTool
+  livePlaceOnCommittedPage
 } from './committed-reply'
 import { chatMessageArraysEquivalent, chatMessagesEquivalent } from './message-equivalence'
 import {
@@ -1364,58 +1364,6 @@ export function overlayConcurrentMessageChanges(
       message.role === 'assistant' && message.id.startsWith('assistant-stream-') && !baselineById.has(message.id)
   )
 
-  // message.complete settled this stream row while REST was in flight, and
-  // the page already carries the same reply under its committed id (#70209).
-  // Only a row the page newly added counts: one already in the baseline is an
-  // earlier turn's answer (a resent prompt can repeat it word for word). An
-  // errored row carries a failure the committed text cannot show.
-  const committedOnPage = (current: ChatMessage): boolean => {
-    const texts = [chatMessageText(current), replyAfterLastTool(current)]
-      .map(text => textWithoutReferenceLines(text).trim())
-      .filter(Boolean)
-
-    const lastUser = overlaid.findLastIndex(message => message.role === 'user')
-    const liveRows = transcriptRowIds(current)
-
-    return (
-      Boolean(texts.length) &&
-      overlaid.some((message, index) => {
-        if (
-          !(index > lastUser) ||
-          message.role !== 'assistant' ||
-          baselineById.has(message.id) ||
-          isLiveTailRow(message)
-        ) {
-          return false
-        }
-
-        // The completion bound the reply to its stored row. A tool turn's
-        // history folds that row into the bubble that opened the turn, whose
-        // text also carries the narration, so match the row, not the words.
-        if (liveRows.length && transcriptRowIds(message).some(id => liveRows.includes(id))) {
-          return true
-        }
-
-        // The committed row and the settled live row capture the same reply
-        // at two moments while it kept streaming, so neither side is
-        // guaranteed to be textually identical: accept either as a forward
-        // text-extension of the other, the same trade
-        // removeRepresentedLocalLiveProjection made in 2494b95929. A folded
-        // tool turn is compared by its answer, the text after its last tool.
-        return [chatMessageText(message), replyAfterLastTool(message)].some(full => {
-          const candidate = textWithoutReferenceLines(full).trim()
-
-          return texts.some(
-            text =>
-              candidate === text ||
-              isStrictAnswerTextExtension(candidate, text) ||
-              isStrictAnswerTextExtension(text, candidate)
-          )
-        })
-      })
-    )
-  }
-
   const representedByStoredRow = (current: ChatMessage): boolean => {
     const rows = transcriptRowIds(current)
 
@@ -1439,7 +1387,7 @@ export function overlayConcurrentMessageChanges(
       (current.pending !== true || settledResume) &&
       !current.error &&
       isLiveTailReplyId(current.id) &&
-      committedOnPage(current)) ||
+      committedAnswerOnPage(overlaid, baselineById, current)) ||
     // A completion receipt bound this optimistic prompt to its stored row
     // while REST was in flight, so it differs from the pre-bind baseline only
     // by that row id. The page already carries the stored row under its own

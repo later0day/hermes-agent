@@ -177,7 +177,6 @@ import {
   activatedTurnAdmission,
   type GraftedTranscriptPage,
   graftTranscriptPage,
-  prefetchServesResume,
   recoveredTurnFields,
   rereadPageAfterResumeBarrier
 } from './resume-barrier-reread'
@@ -196,9 +195,9 @@ import {
 import { coldTranscriptPrefetch, startHoistedTranscriptPrefetch } from './resume-prefetch'
 import {
   livePromptStreamId,
-  liveTurnSettledDuringResume,
   reconcileAuthoritativeChatMessages,
   reconcileAuthoritativeMessages,
+  reconcileResumedTranscript,
   resumedStreamTarget,
   resumedViewMessages
 } from './resume-reconcile'
@@ -1992,80 +1991,22 @@ export function useSessionActions({
 
         const currentMessages = viewMessagesForReconcile()
 
-        // A current prefetch skips converting the resume payload (over a second
-        // on a 1000+-message session); a page older than the resume snapshot
-        // (it lacks a durable row the resume carries) yields to that snapshot.
-        const prefetchMatchesResumedSession = prefetchServesResume(prefetchedStoredSessionId, resumed, prefetchedResult)
-
-        const hasLiveProjection = Boolean(resumed.inflight || resumed.queued)
-
-        const preferredMessages = (() => {
-          // A reply the live stream settled during the RPC is newer than this snapshot (resume-reconcile.ts).
-          if (
-            (options?.authoritativeSnapshot && resumed.messages.length === 0 && !hasLiveProjection) ||
-            liveTurnSettledDuringResume(resumed, resumeStartedAt, resumedSameSelectedSession)
-          ) {
-            return currentMessages
-          }
-
-          if (prefetchApplied && prefetchMatchesResumedSession) {
-            if (hasLiveProjection && prefetchedTranscriptMessages) {
-              const runtimeMessages = toChatMessages(resumed.messages)
-              const previousMessages = removeRepresentedLocalLiveProjection(currentMessages, resumed)
-
-              // Omitted-messages resumes stay safe here: `resumed.messages`
-              // is empty, so `runtimeMessages` has no anchor and the dedupe
-              // helper returns the projection unchanged, while the REST
-              // prefetch below remains the authoritative transcript — the
-              // same "graft, don't rebuild" outcome the pre-restructure
-              // messages_omitted branch produced.
-              const liveProjection = dedupeInflightUserAgainstTranscript(
-                prefetchedTranscriptMessages,
-                runtimeMessages,
-                resumed
-              )
-
-              const resumedMessages = reconcileAuthoritativeChatMessages(
-                prefetchedTranscriptMessages,
-                previousMessages,
-                liveProjection,
-                prefetchedResult?.messages
-              )
-
-              const withConcurrentChanges = overlayConcurrentMessageChanges(
-                resumedMessages,
-                localSnapshot,
-                currentMessages
-              )
-
-              return chatMessageArraysEquivalent(currentMessages, withConcurrentChanges)
-                ? currentMessages
-                : withConcurrentChanges
-            }
-
-            if (!hasLiveProjection) {
-              return localSnapshot
-            }
-          }
-
-          const previousMessages = resumedSameSelectedSession
-            ? preserveLocalPendingTurnMessages(currentMessages, resumeStartMessages)
-            : currentMessages
-
-          const resumedMessages = reconcileAuthoritativeMessages(resumed.messages, previousMessages, resumed)
-
-          return chatMessageArraysEquivalent(currentMessages, resumedMessages) ? currentMessages : resumedMessages
-        })()
-
-        const currentRuntimeMessages =
-          sessionStateByRuntimeIdRef.current.get(resumed.session_id)?.messages ?? resumeRuntimeBaselineMessages
-
-        const preferredWithRuntimeChanges = overlayConcurrentMessageChanges(
-          preferredMessages,
-          resumeRuntimeBaselineMessages,
-          currentRuntimeMessages,
-          { settledResume: resumed.running === false && !hasLiveProjection }
-        )
+        const { preferredMessages, preferredWithRuntimeChanges, prefetchMatchesResumedSession } =
+          reconcileResumedTranscript({
+            currentMessages,
+            localSnapshot,
+            options,
+            prefetchApplied,
+            prefetchedStoredSessionId,
+            prefetchedTranscriptMessages,
+            prefetchedResult,
+            resumed,
+            resumedSameSelectedSession,
+            resumeStartMessages,
+            resumeStartedAt,
+            resumeRuntimeBaselineMessages,
+            sessionStateByRuntimeId: sessionStateByRuntimeIdRef.current
+          })
 
         // #70449 / #159809: preserve a turn that started while `session.resume`
         // was in flight, without letting a stale pre-disconnect `busy: true` on

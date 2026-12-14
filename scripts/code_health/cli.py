@@ -145,7 +145,7 @@ def run(repo: Path, base: str | list[str], head: str | None, as_json: bool = Fal
     needs_ruff = any(p.endswith(".py") for p in (*head_paths, *(p for paths in base_paths.values() for p in paths)))
     ruff = resolve_ruff(repo) if needs_ruff else []
     known_env = set().union(*(gitio.known_env_names(repo, base) for base in bases))
-    first_party = set().union(*(gitio.first_party_names(repo, rev) for rev in [*bases, head]))
+    first_party = frozenset().union(*(gitio.first_party_names(repo, rev) for rev in [*bases, head]))
     head_m = Measurer(repo, ruff, known_env=known_env, first_party=first_party).measure(head, head_paths)
     groups = []
     for base in bases:
