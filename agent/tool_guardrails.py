@@ -268,6 +268,8 @@ def classify_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str
 
 
 def _is_uncalled_argument_validation_failure(result: str | None) -> bool:
+    if not isinstance(result, str):
+        return False
     data = safe_json_loads(result)
     if not isinstance(data, dict):
         return False

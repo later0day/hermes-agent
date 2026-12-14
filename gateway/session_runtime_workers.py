@@ -238,7 +238,7 @@ def track_mutation(authority, operation):
     return task
 
 
-async def tracked_write(authority, write, then=None, *, ordered=False, after=None, refused=None):
+async def tracked_write(authority, write, then=None, *, ordered=False, after=None, refused=None, runner=None):
     """Run a synchronous ledger write (``write()``) in a worker thread, off the owner loop.
 
     A held SQLite writer (``_WRITE_PATIENCE_S``) must not freeze every session, timer, socket,
@@ -259,16 +259,15 @@ async def tracked_write(authority, write, then=None, *, ordered=False, after=Non
         order = authority._ordered_writes = asyncio.Lock()
     from gateway.session_persistence import authority_persistence
 
-    async def commit():
-        return await authority_persistence(authority).aio.run(write)
+    hop = authority_persistence(authority).aio.call if runner is None else runner
 
     async def run():
         try:
             if ordered:
                 async with order:
-                    result = await commit()
+                    result = await hop(write)
             else:
-                result = await commit()
+                result = await hop(write)
         except Exception as exc:  # health: allow BLE001 -- not swallowed: re-raised after the hook
             if refused is not None and asyncio.iscoroutine(handled := refused(exc)):
                 await handled

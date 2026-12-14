@@ -4,7 +4,8 @@ import test from 'node:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openSearchXml, writeOpenSearch } from '../scripts/opensearch.mjs';
+import { openSearchXml as staticOpenSearchXml, writeOpenSearch } from '../scripts/opensearch.mjs';
+import { openSearchXml } from '../src/lib/opensearch.ts';
 
 test('the English descriptor points at the English search page and itself', () => {
   const xml = openSearchXml('en');
@@ -62,12 +63,12 @@ test('writeOpenSearch publishes both descriptors and reports the files it wrote'
   assert.equal(written.length, 2);
   const root = written.find((file) => file.endsWith(join('opensearch.xml')) && !file.includes('zh-Hans'));
   assert.ok(root, `expected a root descriptor among ${written}`);
-  assert.equal(readFileSync(root, 'utf8'), openSearchXml('en'));
+  assert.equal(readFileSync(root, 'utf8'), staticOpenSearchXml('en'));
   const zh = written.find((file) => file.includes(`zh-Hans${join('')}`) || file.endsWith(join('zh-Hans', 'opensearch.xml')));
   assert.ok(zh, `expected a zh-Hans descriptor among ${written}`);
-  assert.equal(readFileSync(zh, 'utf8'), openSearchXml('zh-Hans'));
+  assert.equal(readFileSync(zh, 'utf8'), staticOpenSearchXml('zh-Hans'));
   assert.equal(
     readFileSync(join(outputDir, 'zh-Hans', 'opensearch.xml'), 'utf8'),
-    openSearchXml('zh-Hans'),
+    staticOpenSearchXml('zh-Hans'),
   );
 });

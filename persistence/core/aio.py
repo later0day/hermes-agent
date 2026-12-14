@@ -1,6 +1,6 @@
 """The awaitable form of every verb: ``await store.aio.<repository>.<verb>(...)``.
 
-Every verb is defined once, as a plain call; event-loop code awaits the same verb through ``store.aio``, with the same meaning, records and errors. The backend owns execution: an assembled store exposes ``executor``, and the default view here runs the plain verb there with the caller's context copied, handing the result or the exception back to the awaiting coroutine. A backend with a native asynchronous driver supplies its own ``aio`` instead.
+Every verb is defined once, as a plain call; event-loop code awaits the same verb through ``store.aio``, with the same meaning, records and errors. The backend owns execution: an assembled store exposes ``executor``, and the default view here runs the plain verb there with the caller's context copied, handing the result or the exception back to the awaiting coroutine; ``store.aio.call(fn, ...)`` runs a plain step made of several verbs there too. A backend with a native asynchronous driver supplies its own ``aio`` instead.
 
 Two kinds of verb have no awaitable form. A verb whose protocol declares a context manager as its return (``messages.read_snapshot``): the block would be entered on the loop thread while each read inside it ran on an executor thread. A verb whose protocol declares an iterator as its return (``messages.terminal_tool_call_payloads``): awaited whole it would hold every row at once and could not stop early. Event-loop code runs either through the plain verb off the loop.
 """
@@ -43,11 +43,16 @@ class AwaitableRepository:
 
         @functools.wraps(verb)
         async def awaitable(*args: Any, **kwargs: Any) -> Any:
-            context = contextvars.copy_context()
-            call = functools.partial(context.run, _complete, verb, args, kwargs)
-            return await asyncio.get_running_loop().run_in_executor(self._executor, call)
+            return await _run_on(self._executor, verb, args, kwargs)
 
         return awaitable
+
+
+async def _run_on(executor: Executor, fn: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
+    """``fn(*args, **kwargs)`` on ``executor`` in a copy of the caller's context, awaited."""
+    context = contextvars.copy_context()
+    call = functools.partial(context.run, _complete, fn, args, kwargs)
+    return await asyncio.get_running_loop().run_in_executor(executor, call)
 
 
 def _complete(verb: Callable[..., Any], args: tuple, kwargs: dict) -> Any:
@@ -83,10 +88,10 @@ class AwaitableStore:
         self._store = store
 
     async def run(self, verb: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        """Run a synchronous composite store operation on the store's executor with the caller's context."""
-        context = contextvars.copy_context()
-        call = functools.partial(context.run, _complete, verb, args, kwargs)
-        return await asyncio.get_running_loop().run_in_executor(self._store.executor, call)
+        return await _run_on(self._store.executor, verb, args, kwargs)
+
+    async def call(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+        return await _run_on(self._store.executor, fn, args, kwargs)
 
     def __getattr__(self, name: str) -> AwaitableRepository:
         if name.startswith("_"):

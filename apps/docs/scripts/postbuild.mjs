@@ -4,11 +4,30 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { canonicalUrl, localizedHref, publicHref, splitLocalePath, LOCALES } from '../src/lib/urls.ts';
+import { canonicalUrl, localizedHref, publicHref, splitLocalePath, LOCALES, DOCS_BASE_PATH } from '../src/lib/urls.ts';
 import { writeOpenSearch } from './opensearch.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const internalRoutes = new Set(['/_not-found', '/_global-error', '/404', '/500']);
+const nonPageRoutes = new Set([
+  '/docs/markdown', '/docs/mcp', '/search-config.json', '/docs/search-config.json',
+  '/docs/sitemap.xml', '/docs/llms.txt', '/docs/llms-full.txt',
+  '/docs/en/opensearch.xml', '/docs/zh-Hans/opensearch.xml',
+]);
+const nonPagePrefixes = ['/og/', '/docs/og/', '/docs/markdown/'];
+
+/** The app routes carry /docs and an explicit default locale; public English URLs hide both. */
+function publicRoute(route) {
+  if (route === '/docs/en') return '/';
+  if (route.startsWith('/docs/en/')) return route.slice('/docs/en'.length);
+  if (route === '/docs/zh-Hans' || route.startsWith('/docs/zh-Hans/')) return route.slice('/docs'.length);
+  return route;
+}
+
+/** Convert the public prefixed href back to the route key used by the export manifest. */
+function routeHref(href, locale) {
+  return localizedHref(href, locale).slice(DOCS_BASE_PATH.length) || '/';
+}
 
 export function htmlPath(outputDir, route) {
   if (!route.startsWith('/') || route.startsWith('//') || /[?#\\]/.test(route)) {
@@ -24,18 +43,28 @@ export function htmlPath(outputDir, route) {
   return path.join(outputDir, ...segments, 'index.html');
 }
 
-function manifestRoutes(appDir) {
+function manifestRouteMap(appDir) {
   const manifest = JSON.parse(readFileSync(path.join(appDir, '.next/prerender-manifest.json'), 'utf8'));
   if (!manifest.routes || typeof manifest.routes !== 'object' || Array.isArray(manifest.routes)) {
     throw new Error('The Next prerender manifest has no route map');
   }
   const notFound = new Set(manifest.notFoundRoutes ?? []);
-  // /og/** are the share-card images (src/app/og/[...slug]/route.tsx), not pages.
-  const routes = Object.keys(manifest.routes)
-    .filter((route) => !internalRoutes.has(route) && !notFound.has(route) && !route.startsWith('/og/'))
-    .sort();
-  if (!routes.length) throw new Error('The export contains no prerendered pages');
+  const entries = Object.keys(manifest.routes)
+    .filter((route) => !internalRoutes.has(route) && !notFound.has(route) && !nonPageRoutes.has(route)
+      && !nonPagePrefixes.some((prefix) => route.startsWith(prefix)))
+    .map((exported) => [publicRoute(exported), exported])
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  if (!entries.length) throw new Error('The export contains no prerendered pages');
+  const routes = new Map();
+  for (const [route, exported] of entries) {
+    if (routes.has(route)) throw new Error(`Duplicate exported page route: ${route}`);
+    routes.set(route, exported);
+  }
   return routes;
+}
+
+function manifestRoutes(appDir) {
+  return [...manifestRouteMap(appDir).keys()];
 }
 
 /**
@@ -44,15 +73,26 @@ function manifestRoutes(appDir) {
  * `x/index.html`, so move each page there; payloads and segment files stay.
  * A flat `x.html` left behind would be a second URL for the same page.
  */
-function nestPages(appDir, routes) {
+function moveExportedFile(source, target) {
+  if (source === target || !existsSync(source)) return;
+  if (existsSync(target)) throw new Error(`Refusing to replace existing export: ${target}`);
+  mkdirSync(path.dirname(target), { recursive: true });
+  renameSync(source, target);
+}
+
+function nestPages(appDir, routeMap) {
   const outputDir = path.join(appDir, 'out');
-  for (const route of routes) {
-    if (route === '/') continue;
-    const flat = path.join(outputDir, ...route.split('/').filter(Boolean)) + '.html';
-    if (!existsSync(flat)) continue; // already nested (re-run) or a hand-written alias
-    const nested = htmlPath(outputDir, route);
-    mkdirSync(path.dirname(nested), { recursive: true });
-    renameSync(flat, nested);
+  for (const [route, exported] of routeMap) {
+    if (exported !== '/') {
+      const flat = path.join(outputDir, ...exported.split('/').filter(Boolean)) + '.html';
+      if (existsSync(flat)) {
+        const nested = htmlPath(outputDir, exported);
+        mkdirSync(path.dirname(nested), { recursive: true });
+        renameSync(flat, nested);
+      }
+    }
+    moveExportedFile(htmlPath(outputDir, exported), htmlPath(outputDir, route));
+    moveExportedFile(rscPath(outputDir, exported), rscPath(outputDir, route));
   }
 }
 
@@ -110,7 +150,7 @@ const redirectScript = `(() => {
 export function redirectEntries(routes) {
   const known = new Set(routes);
   return LOCALES.flatMap((locale) => Object.entries(LEGACY_REDIRECTS).map(([from, to]) => {
-    const entry = { from: localizedHref(from, locale), to: localizedHref(to, locale), locale };
+    const entry = { from: routeHref(from, locale), to: routeHref(to, locale), locale };
     if (!known.has(entry.to)) throw new Error(`Missing legacy redirect target: ${entry.to}`);
     if (known.has(entry.from)) throw new Error(`Legacy redirect would replace a page: ${entry.from}`);
     return entry;
@@ -158,7 +198,7 @@ export function sitemapXml(routes) {
   const listed = routes.filter((route) => !SITEMAP_EXCLUDED_PATHS.has(splitLocalePath(route).path));
   const entries = listed.map((route) => {
     const { path: logicalPath } = splitLocalePath(route);
-    const alternates = LOCALES.map((locale) => [locale, localizedHref(logicalPath, locale)])
+    const alternates = LOCALES.map((locale) => [locale, routeHref(logicalPath, locale)])
       .filter(([, href]) => knownRoutes.has(href))
       .map(([locale, href]) => `    <xhtml:link rel="alternate" hreflang="${locale}" href="${escapeMarkup(canonicalUrl(href))}"/>`);
     const defaultRoute = knownRoutes.has(logicalPath) ? logicalPath : route;
@@ -187,7 +227,7 @@ function writeLocalizedArtifacts(outputDir) {
 
 export function finishExport(appDir = appRoot) {
   const outputDir = path.join(appDir, 'out');
-  nestPages(appDir, manifestRoutes(appDir));
+  nestPages(appDir, manifestRouteMap(appDir));
   const routes = exportedRoutes(appDir);
   const redirects = redirectEntries(routes);
   // Next exports its internal not-found route as a page; 404.html already serves misses.

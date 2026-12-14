@@ -36,11 +36,14 @@ export function splitLocalePath(href: string): { locale: Locale; path: string } 
   return { locale, path: (path || '/') + suffix };
 }
 
-/** Next links own basePath; only the language belongs in their href. */
+function localePath(href: string, locale: Locale): string {
+  const { path } = splitLocalePath(href.startsWith('/') ? href : `/${href}`);
+  return locale === 'en' ? path : `/${locale}${path === '/' ? '' : path}`;
+}
+
 export function localizedHref(href: string, locale: Locale = 'en'): string {
   if (isOutsidePath(href)) return href;
-  const { path } = splitLocalePath(href.startsWith('/') ? href : `/${href}`);
-  return locale === 'en' ? path : `/zh-Hans${path === '/' ? '' : path}`;
+  return DOCS_BASE_PATH + localePath(href, locale).replace(/^([^?#]*?)\/+(?=[?#]|$)/, '$1');
 }
 
 /** Native anchors, images and fetch do not receive Next's automatic basePath. */

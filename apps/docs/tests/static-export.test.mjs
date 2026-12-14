@@ -229,3 +229,107 @@ test('repeated postbuild preserves identical sitemap and redirect bytes', (t) =>
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(paths.map((file) => readFileSync(path.join(appDir, 'out', file), 'utf8')), before);
 });
+
+test('postbuild normalizes explicit app locale routes and excludes route handlers', (t) => {
+  const appDir = exportFixture(t, []);
+  const appRoute = (route) => route.startsWith('/zh-Hans')
+    ? '/docs' + route
+    : '/docs/en' + (route === '/' ? '' : route);
+  const nonPages = [
+    '/docs/og/getting-started/quickstart/image.png',
+    '/docs/markdown',
+    '/docs/markdown/getting-started/quickstart',
+    '/docs/mcp',
+    '/search-config.json',
+    '/docs/en/opensearch.xml',
+    '/docs/zh-Hans/opensearch.xml',
+    '/docs/sitemap.xml',
+  ];
+  for (const route of bilingualPages) {
+    const exported = appRoute(route);
+    const html = path.join(appDir, 'out', ...exported.split('/').filter(Boolean)) + '.html';
+    mkdirSync(path.dirname(html), { recursive: true });
+    writeFileSync(html, `<!doctype html><title>${route}</title>`);
+    const rsc = path.join(appDir, 'out', ...exported.split('/').filter(Boolean)) + '.txt';
+    writeFileSync(rsc, `RSC ${route}`);
+  }
+  writeFileSync(path.join(appDir, '.next/prerender-manifest.json'), JSON.stringify({
+    version: 4,
+    routes: Object.fromEntries([...bilingualPages.map(appRoute), ...nonPages, '/_not-found'].map((route) => [route, {}])),
+    dynamicRoutes: {},
+    notFoundRoutes: [],
+  }));
+
+  const result = runPostbuild(appDir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(appDir, 'out/index.html'), 'utf8'), '<!doctype html><title>/</title>');
+  assert.equal(
+    readFileSync(path.join(appDir, 'out/getting-started/quickstart/index.html'), 'utf8'),
+    '<!doctype html><title>/getting-started/quickstart</title>',
+  );
+  assert.equal(
+    readFileSync(path.join(appDir, 'out/zh-Hans/getting-started/quickstart/index.html'), 'utf8'),
+    '<!doctype html><title>/zh-Hans/getting-started/quickstart</title>',
+  );
+  assert.equal(readFileSync(path.join(appDir, 'out/getting-started/quickstart.txt'), 'utf8'), 'RSC /getting-started/quickstart');
+  assert.ok(!existsSync(path.join(appDir, 'out/docs/en/getting-started/quickstart.html')));
+  const xml = readFileSync(path.join(appDir, 'out/sitemap.xml'), 'utf8');
+  const locations = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
+  assert.deepEqual(
+    locations.sort(),
+    bilingualPages.map((route) => 'https://hermesagent.com/docs' + (route === '/' ? '' : route)).sort(),
+  );
+  for (const route of nonPages) assert.ok(!xml.includes(route), route);
+  assert.equal(runPostbuild(appDir).status, 0);
+});
+
+test('Next config separates local static export from upstream runtime behavior', () => {
+  const cases = [
+    {
+      name: 'static',
+      env: {
+        NEXT_PHASE: 'phase-production-build',
+        HERMES_DOCS_BASE_PATH: '/documentation',
+        NEXT_PUBLIC_DOCS_BASE_PATH: '/documentation',
+      },
+      source: `
+        assert.equal(config.output, 'export');
+        assert.equal(config.assetPrefix, '/documentation');
+        assert.equal(config.redirects, undefined);
+        assert.equal(config.rewrites, undefined);
+        assert.equal(config.headers, undefined);
+      `,
+    },
+    {
+      name: 'runtime',
+      env: { NEXT_PHASE: 'phase-development-server' },
+      source: `
+        assert.notEqual(config.output, 'export');
+        assert.equal(config.assetPrefix, '/docs');
+        assert.equal(typeof config.redirects, 'function');
+        assert.equal(typeof config.rewrites, 'function');
+        assert.equal(typeof config.headers, 'function');
+        assert.equal(config.skipProxyUrlNormalize, true);
+        const headers = await config.headers();
+        assert.equal(headers[0].missing[0].value, ['hermesagent', '.com'].join(String.fromCharCode(92)));
+        const rewrites = await config.rewrites();
+        assert.ok(rewrites.some((rule) => rule.source === '/docs/opensearch.xml' && rule.destination === '/docs/en/opensearch.xml'));
+      `,
+    },
+  ];
+  for (const { name, env, source } of cases) {
+    const cleanEnv = { ...process.env, ...env };
+    delete cleanEnv.VERCEL;
+    delete cleanEnv.VC_MICROFRONTENDS_CONFIG;
+    if (name === 'runtime') {
+      delete cleanEnv.HERMES_DOCS_BASE_PATH;
+      delete cleanEnv.NEXT_PUBLIC_DOCS_BASE_PATH;
+    }
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+      import assert from 'node:assert/strict';
+      const { default: config } = await import('./next.config.mjs');
+      ${source}
+    `], { cwd: new URL('..', import.meta.url), env: cleanEnv, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+  }
+});
