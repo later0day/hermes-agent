@@ -2922,6 +2922,5 @@ class TestUnitAnchoredServiceIdentity:
 
         pre_sync_name = gateway_cli.get_service_name()
         gateway_cli._sync_hermes_home_from_systemd_unit(system=True)
-
         assert os.environ["HERMES_HOME"] == str(alice_home)  # the sync really ran
         assert gateway_cli.get_service_name() == pre_sync_name
