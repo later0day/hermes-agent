@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, cpSync, rmSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, cpSync, rmSync, renameSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +94,33 @@ function nestPages(appDir, routeMap) {
     moveExportedFile(htmlPath(outputDir, exported), htmlPath(outputDir, route));
     moveExportedFile(rscPath(outputDir, exported), rscPath(outputDir, route));
   }
+}
+
+function publishMarkdown(outputDir) {
+  const internal = path.join(outputDir, 'docs/markdown');
+  if (!existsSync(internal)) return;
+  function move(directory) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const source = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        move(source);
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        const target = path.join(outputDir, path.relative(internal, source));
+        if (existsSync(target)) throw new Error(`Refusing to replace existing Markdown export: ${target}`);
+        mkdirSync(path.dirname(target), { recursive: true });
+        renameSync(source, target);
+      }
+    }
+  }
+  move(internal);
+  rmSync(internal, { recursive: true });
+}
+
+function publishMachineArtifacts(outputDir) {
+  for (const name of ['llms.txt', 'llms-full.txt']) {
+    moveExportedFile(path.join(outputDir, 'docs', name), path.join(outputDir, name));
+  }
+  moveExportedFile(path.join(outputDir, 'docs/og'), path.join(outputDir, 'og'));
 }
 
 /** The RSC payload client navigation fetches for a route: `x.txt`, or `index.txt` at the root. */
@@ -228,6 +255,8 @@ function writeLocalizedArtifacts(outputDir) {
 export function finishExport(appDir = appRoot) {
   const outputDir = path.join(appDir, 'out');
   nestPages(appDir, manifestRouteMap(appDir));
+  publishMarkdown(outputDir);
+  publishMachineArtifacts(outputDir);
   const routes = exportedRoutes(appDir);
   const redirects = redirectEntries(routes);
   // Next exports its internal not-found route as a page; 404.html already serves misses.

@@ -1,8 +1,12 @@
 import { DocumentPage, documentMetadata } from '@/components/document-page';
 import { DocumentShell } from '@/components/site-shell';
 import { routeLocale } from '@/lib/i18n';
+import { documentStaticParams } from "@/lib/document-params";
 
 interface Props { params: Promise<{ lang: string; slug?: string[] }> }
+
+export const dynamicParams = false;
+export const generateStaticParams = documentStaticParams;
 
 export const dynamic = 'force-static';
 

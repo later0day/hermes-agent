@@ -10,8 +10,7 @@ const hitSchema = z.object({
   section: z.string().optional(), section_id: z.string().optional(),
 });
 
-export function createDocsSearch(client: LiteClient) {
-  const indexName = FUMADOCS_INDEX;
+export function createDocsSearch(client: LiteClient, indexName = FUMADOCS_INDEX) {
   return {
     options: { client, indexName },
     async page(query: string, locale: Locale, page: number) {

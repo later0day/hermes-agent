@@ -832,6 +832,23 @@ def test_partial_clones_are_refused_on_git_without_no_lazy_fetch(tmp_path, versi
     assert (noninteractive_repo_git_env(repo, base) is not None) is partial_allowed
 
 
+@pytest.mark.platforms("posix")
+def test_lazy_fetch_probe_rejects_cat_file_only_support(tmp_path):
+    """Git 2.45.0 blocks cat-file but still prefetches during pack-objects; that is not full support."""
+    if not _honouring_git():
+        pytest.skip("the real git lacks full lazy-fetch protection")
+    from hermes_cli._subprocess_compat import _probe_no_lazy_fetch
+    bindir = tmp_path / "mixed-git"
+    bindir.mkdir()
+    mixed = bindir / "git"
+    mixed.write_text(
+        f'#!/bin/sh\ncase " $* " in *" pack-objects "*) unset GIT_NO_LAZY_FETCH ;; esac\n'
+        f'exec \'{shutil.which("git")}\' "$@"\n'
+    )
+    mixed.chmod(0o755)
+    assert not _probe_no_lazy_fetch(str(mixed), dict(_CLEAN_GIT_ENV))
+
+
 @pytest.mark.platforms("posix")  # the stand-in git is a shebang script
 @pytest.mark.parametrize("version, partial, needed", [
     ("2.30.9", False, "git 2.31 or newer is required"),

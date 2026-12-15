@@ -148,8 +148,7 @@ async function prepareDocumentation(source) {
   const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.next
   if (!bin) throw new Error(`Next package ${manifest} has no next binary`)
   const next = path.resolve(path.dirname(manifest), bin)
-  // Prebuild refreshes checked-in catalogs; hash them afterwards, not as concurrent source edits.
-  await runNode(path.join(root, 'scripts/prebuild.mjs'), [], root)
+  // Catalog snapshots are prepared inputs; compilation does not refresh them.
   return { root, next }
 }
 

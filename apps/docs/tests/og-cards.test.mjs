@@ -33,3 +33,14 @@ test("a page's section is its top-level sidebar category, including for a catego
   assert.equal(topSection('user-guide/features/mcp'), 'Integrations');
   assert.equal(topSection('user-stories'), undefined);
 });
+
+test("OG route generates static params for every card-bearing English page", async () => {
+  const { generateStaticParams } = await import("../src/app/docs/og/[...slug]/route.tsx");
+  const { source } = await import("../src/lib/source.ts");
+  const { pageCardSlug } = await import("../src/lib/og-card.ts");
+  const expected = source.getPages("en").flatMap((page) => {
+    const slug = pageCardSlug(page.url, page.data.title);
+    return slug ? [{ slug }] : [];
+  });
+  assert.deepEqual(await generateStaticParams(), expected);
+});

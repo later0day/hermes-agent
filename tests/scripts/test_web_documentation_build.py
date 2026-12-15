@@ -114,7 +114,7 @@ def test_web_product_contains_docs_built_after_vite(tmp_path):
     assert "Docs" in (out / "documentation/index.html").read_text()
     assert "Guide" in (out / "documentation/guide/index.html").read_text()
     assert (out / "documentation/_next/static/app.js").is_file()
-    assert log.read_text().splitlines() == ["npm-ci", "prebuild", "vite", "next", "postbuild"]
+    assert log.read_text().splitlines() == ["npm-ci", "vite", "next", "postbuild"]
 
 
 def test_web_freshness_tracks_documentation_sources(tmp_path):

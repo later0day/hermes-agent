@@ -230,6 +230,55 @@ test('repeated postbuild preserves identical sitemap and redirect bytes', (t) =>
   assert.deepEqual(paths.map((file) => readFileSync(path.join(appDir, 'out', file), 'utf8')), before);
 });
 
+test("postbuild publishes Markdown at public article URLs without file-directory collisions", (t) => {
+  const appDir = exportFixture(t);
+  for (const relative of [
+    "index.md",
+    "getting-started/quickstart.md",
+    "zh-Hans/getting-started/quickstart.md",
+    "integrations.md",
+    "integrations/buzz.md",
+  ]) {
+    const file = path.join(appDir, "out/docs/markdown", relative);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `Markdown ${relative}`);
+  }
+  const result = runPostbuild(appDir);
+  assert.equal(result.status, 0, result.stderr);
+  for (const relative of [
+    "index.md",
+    "getting-started/quickstart.md",
+    "zh-Hans/getting-started/quickstart.md",
+    "integrations.md",
+    "integrations/buzz.md",
+  ]) {
+    assert.equal(readFileSync(path.join(appDir, "out", relative), "utf8"), `Markdown ${relative}`);
+  }
+  assert.ok(!existsSync(path.join(appDir, "out/docs/markdown")));
+});
+
+test("postbuild publishes app-mounted LLM feeds at their compatibility URLs", (t) => {
+  const appDir = exportFixture(t);
+  for (const name of ["llms.txt", "llms-full.txt"]) {
+    const file = path.join(appDir, "out/docs", name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `Feed ${name}`);
+  }
+  const card = path.join(appDir, "out/docs/og/getting-started/quickstart/image.png");
+  mkdirSync(path.dirname(card), { recursive: true });
+  writeFileSync(card, "PNG fixture");
+  const result = runPostbuild(appDir);
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ["llms.txt", "llms-full.txt"]) {
+    assert.equal(readFileSync(path.join(appDir, "out", name), "utf8"), `Feed ${name}`);
+    assert.equal(readFileSync(path.join(appDir, "out/zh-Hans", name), "utf8"), `Feed ${name}`);
+    assert.ok(!existsSync(path.join(appDir, "out/docs", name)));
+  }
+  assert.equal(readFileSync(path.join(appDir, "out/og/getting-started/quickstart/image.png"), "utf8"), "PNG fixture");
+  assert.ok(!existsSync(path.join(appDir, "out/docs/og")));
+  assert.equal(runPostbuild(appDir).status, 0);
+});
+
 test('postbuild normalizes explicit app locale routes and excludes route handlers', (t) => {
   const appDir = exportFixture(t, []);
   const appRoute = (route) => route.startsWith('/zh-Hans')
@@ -294,10 +343,13 @@ test('Next config separates local static export from upstream runtime behavior',
       },
       source: `
         assert.equal(config.output, 'export');
+        assert.equal(config.trailingSlash, false);
         assert.equal(config.assetPrefix, '/documentation');
         assert.equal(config.redirects, undefined);
         assert.equal(config.rewrites, undefined);
         assert.equal(config.headers, undefined);
+        assert.ok(!config.pageExtensions.includes('runtime.ts'));
+        assert.ok(config.pageExtensions.includes('mdx') && config.pageExtensions.includes('md'));
       `,
     },
     {
@@ -305,11 +357,14 @@ test('Next config separates local static export from upstream runtime behavior',
       env: { NEXT_PHASE: 'phase-development-server' },
       source: `
         assert.notEqual(config.output, 'export');
+        assert.equal(config.trailingSlash, false);
         assert.equal(config.assetPrefix, '/docs');
         assert.equal(typeof config.redirects, 'function');
         assert.equal(typeof config.rewrites, 'function');
         assert.equal(typeof config.headers, 'function');
         assert.equal(config.skipProxyUrlNormalize, true);
+        assert.ok(config.pageExtensions.includes('runtime.ts'));
+        assert.ok(config.pageExtensions.includes('mdx') && config.pageExtensions.includes('md'));
         const headers = await config.headers();
         assert.equal(headers[0].missing[0].value, ['hermesagent', '.com'].join(String.fromCharCode(92)));
         const rewrites = await config.rewrites();
@@ -327,9 +382,80 @@ test('Next config separates local static export from upstream runtime behavior',
     }
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
       import assert from 'node:assert/strict';
-      const { default: config } = await import('./next.config.mjs');
+      const { default: configFactory } = await import('./next.config.mjs');
+      const config = configFactory(process.env.NEXT_PHASE);
       ${source}
     `], { cwd: new URL('..', import.meta.url), env: cleanEnv, encoding: 'utf8' });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
+});
+
+test("local build publishes static artifacts while Vercel keeps its runtime build", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(pkg.scripts.build, "npm run build:vercel && node scripts/postbuild.mjs");
+  assert.equal(pkg.scripts["build:vercel"], "next build");
+});
+
+test("Next config accepts the production phase supplied directly by Next", () => {
+  const env = { ...process.env };
+  delete env.NEXT_PHASE;
+  delete env.VERCEL;
+  delete env.VC_MICROFRONTENDS_CONFIG;
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    const { default: configFactory } = await import("./next.config.mjs");
+    const config = configFactory("phase-production-build");
+    assert.equal(config.output, "export");
+  `], { cwd: new URL("..", import.meta.url), env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("catch-all document route supplies lang and slug for every localized page", async () => {
+  const { documentStaticParams } = await import("../src/lib/document-params.ts");
+  const { source } = await import("../src/lib/source.ts");
+  const params = await documentStaticParams();
+  const expectedCount = ["en", "zh-Hans"].reduce((count, locale) => count + source.getPages(locale).length, 0);
+  assert.equal(params.length, expectedCount);
+  assert.ok(params.every((entry) => typeof entry.lang === "string" && Array.isArray(entry.slug)));
+  assert.deepEqual(new Set(params.map((entry) => entry.lang)), new Set(["en", "zh-Hans"]));
+});
+
+test("sitemap route is static and emits bilingual page entries", async () => {
+  const route = await import("../src/app/docs/sitemap.ts");
+  assert.equal(route.dynamic, "force-static");
+  const entries = await route.default();
+  assert.ok(entries.length > 0);
+  assert.ok(entries.every((entry) => entry.url && entry.alternates?.languages?.en && entry.alternates?.languages?.["zh-Hans"]));
+});
+
+test("Markdown is static and MCP remains a runtime route", async () => {
+  const markdownRoute = await import("../src/app/docs/markdown/[[...slug]]/route.ts");
+  assert.equal(markdownRoute.dynamic, "force-static");
+  const runtime = await import("../src/app/docs/mcp/route.runtime.ts");
+  assert.notEqual(runtime.dynamic, "force-static");
+  assert.equal(typeof runtime.POST, "function");
+});
+
+test("Markdown route supplies static params for every localized document", async () => {
+  const route = await import("../src/app/docs/markdown/[[...slug]]/route.ts");
+  const { source } = await import("../src/lib/source.ts");
+  const params = await route.generateStaticParams();
+  const expectedCount = source.getPages("en").length + source.getPages("zh-Hans").length;
+  assert.equal(params.length, expectedCount);
+  assert.ok(params.every((entry) => Array.isArray(entry.slug) && entry.slug.length > 0));
+  assert.ok(params.every((entry) => entry.slug.at(-1).endsWith(".md")));
+});
+
+test("Markdown static URLs and runtime proxy URLs resolve the same document", async () => {
+  const route = await import("../src/app/docs/markdown/[[...slug]]/route.ts");
+  const { source } = await import("../src/lib/source.ts");
+  const page = source.getPages("en").find((entry) => entry.slugs.length > 0);
+  const staticSlug = [...page.slugs];
+  staticSlug[staticSlug.length - 1] += ".md";
+  const request = new Request("https://hermesagent.com/docs/markdown");
+  const runtime = await route.GET(request, { params: Promise.resolve({ slug: page.slugs }) });
+  const exported = await route.GET(request, { params: Promise.resolve({ slug: staticSlug }) });
+  assert.equal(runtime.status, 200);
+  assert.equal(exported.status, 200);
+  assert.equal(await exported.text(), await runtime.text());
 });

@@ -27,6 +27,13 @@ function titleSize(title: string) {
   return oneLine >= 96 ? Math.min(168, oneLine) : Math.max(56, Math.min(76, Math.floor(1480 / (title.length * 0.42))));
 }
 
+export function generateStaticParams() {
+  return source.getPages("en").flatMap((page) => {
+    const slug = pageCardSlug(page.url, page.data.title);
+    return slug ? [{ slug }] : [];
+  });
+}
+
 export async function GET(_request: Request, { params }: { params: Promise<{ slug: string[] }> }) {
   const { slug } = await params;
   const slugs = slug.slice(0, -1);

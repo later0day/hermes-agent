@@ -1,12 +1,16 @@
+import packagedSearchConfig from "./search-config.json" with { type: "json" };
 import { LEGACY_SITE_URL, OFFICIAL_DOCS_BASE_PATH, SITE_URL, publicHref } from './urls.ts';
 
 export const FUMADOCS_INDEX = 'hermes-docs-fumadocs-v1';
 
 export function publicSearchConfig() {
-  const appId = process.env.NEXT_PUBLIC_ALGOLIA_APP_ID?.trim();
-  const apiKey = process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_KEY?.trim();
-  if (!appId || !apiKey) throw new Error('Fumadocs search requires a public app ID and search-only key');
-  return { appId, apiKey, indexName: FUMADOCS_INDEX };
+  const envAppId = process.env.NEXT_PUBLIC_ALGOLIA_APP_ID?.trim();
+  const envApiKey = process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_KEY?.trim();
+  const hasEnvConfig = Boolean(envAppId && envApiKey);
+  const appId = hasEnvConfig ? envAppId : packagedSearchConfig.appId?.trim();
+  const apiKey = hasEnvConfig ? envApiKey : packagedSearchConfig.apiKey?.trim();
+  if (!appId || !apiKey) throw new Error("Fumadocs search requires a public app ID and search-only key");
+  return { appId, apiKey, indexName: hasEnvConfig ? FUMADOCS_INDEX : packagedSearchConfig.indexName };
 }
 
 /** Keep trusted docs hits on the preview origin; reject unrelated destinations. */

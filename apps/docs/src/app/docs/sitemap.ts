@@ -1,3 +1,5 @@
+export const dynamic = "force-static";
+
 import type { MetadataRoute } from 'next';
 import { source } from '@/lib/source';
 import { canonicalUrl, LOCALES } from '@/lib/urls';

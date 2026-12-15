@@ -191,6 +191,9 @@ def load_git_dates(catalog_dir: Path) -> dict[str, dict[str, str]]:
     for line in log.splitlines():
         if line.startswith("\x00"):
             when = line[1:].strip()
+            if when.endswith("Z"):
+                # Git 2.45 uses Z for UTC; preserve the feed's existing offset format.
+                when = when[:-1] + "+00:00"
             continue
         parts = line.split("\t")
         if len(parts) < 2 or not when:

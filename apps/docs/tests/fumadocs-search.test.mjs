@@ -49,3 +49,17 @@ test('modal and paged search filter by locale and open the same document and sec
   assert.equal(result.page, 1);
   assert.deepEqual(result.hits.map((item) => item.href), ['/docs/zh-Hans/install#开始']);
 });
+
+test("search uses the selected public config index instead of a hardcoded index", async () => {
+  let actualIndex = null;
+  const client = liteClient("TESTAPP", "fixture", { requester: {
+    async send({ data }) {
+      const [request] = JSON.parse(data).requests;
+      actualIndex = request.indexName;
+      const result = { hits: [], page: 0, nbPages: 0, nbHits: 0 };
+      return { status: 200, content: JSON.stringify({ results: [result] }) };
+    },
+  } });
+  await createDocsSearch(client, "packaged-public-index").page("install", "en", 0);
+  assert.equal(actualIndex, "packaged-public-index");
+});

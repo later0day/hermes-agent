@@ -72,3 +72,8 @@ test('writeOpenSearch publishes both descriptors and reports the files it wrote'
     staticOpenSearchXml('zh-Hans'),
   );
 });
+
+test("localized OpenSearch route provides both static locale params", async () => {
+  const { generateStaticParams } = await import("../src/app/docs/[lang]/opensearch.xml/route.ts");
+  assert.deepEqual(await generateStaticParams(), [{ lang: "en" }, { lang: "zh-Hans" }]);
+});

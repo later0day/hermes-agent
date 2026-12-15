@@ -49,7 +49,6 @@ function webSource(source) {
   chmodSync(path.join(base, 'bin/npm'), 0o755)
   process.env.PATH = `${path.join(base, 'bin')}${path.delimiter}${originalPath}`
   put(source, 'apps/docs/package-lock.json', '{}')
-  put(source, 'apps/docs/scripts/prebuild.mjs', '')
   put(source, 'apps/docs/scripts/postbuild.mjs', '')
   put(source, 'apps/docs/node_modules/next/package.json', JSON.stringify({ type: 'module', bin: { next: 'bin/next.js' } }))
   put(source, 'apps/docs/node_modules/next/bin/next.js', `

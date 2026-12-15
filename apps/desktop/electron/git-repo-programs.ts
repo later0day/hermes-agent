@@ -152,8 +152,9 @@ function lazyFetchHonoured(gitBin: string, version: Version, env: NodeJS.Process
 }
 
 // Clone a one-file local repository with --filter=blob:none and read the missing blob with
-// GIT_NO_LAZY_FETCH set: a git that honours it fails the read and the blob stays missing. Any other
-// outcome (a step failing, the blob fetched) reads as not honoured.
+// GIT_NO_LAZY_FETCH set: a git that honours it fails both cat-file and pack-objects, leaving the
+// blob missing. A pack-objects control with lazy fetching enabled must then fetch it, so arbitrary
+// command failures do not read as support.
 async function probeNoLazyFetch(gitBin: string, base: NodeJS.ProcessEnv): Promise<boolean> {
   const env: NodeJS.ProcessEnv = {
     ...base,
@@ -199,10 +200,30 @@ async function probeNoLazyFetch(gitBin: string, base: NodeJS.ProcessEnv): Promis
       return false
     }
 
-    const read = await git(['-C', dst, 'cat-file', '-p', sha])
-    const listed = await git(['-C', dst, 'rev-list', '--objects', '--missing=print', '--all'])
+    const missing = async () => {
+      const listed = await git(['-C', dst, 'rev-list', '--objects', '--missing=print', '--all'])
 
-    return read.code !== 0 && listed.code === 0 && listed.stdout.split(/\s+/).includes(`?${sha}`)
+      return listed.code === 0 ? listed.stdout.split(/\s+/).includes(`?${sha}`) : null
+    }
+    const read = await git(['-C', dst, 'cat-file', '-p', sha])
+
+    if (read.code === 0 || (await missing()) !== true) {
+      return false
+    }
+
+    const packArgs = ['-C', dst, 'pack-objects', '--revs', '--stdout', '--all']
+    const packed = await git(packArgs)
+
+    if (packed.code === 0 || (await missing()) !== true) {
+      return false
+    }
+
+    const control = await execGit(gitBin, packArgs, {
+      env: { ...env, GIT_NO_LAZY_FETCH: '0' },
+      timeoutMs: 10_000
+    })
+
+    return control.code === 0 && (await missing()) === false
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined)
   }

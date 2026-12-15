@@ -697,8 +697,18 @@ def _probe_no_lazy_fetch(git: str, env: Mapping[str, str]) -> bool:
             sha = blob.stdout.strip()
             read = bounded_probe_run([git, "-C", str(dst), "cat-file", "-p", sha], timeout=10, env=env)
             listed = git_ok("-C", str(dst), "rev-list", "--objects", "--missing=print", "--all")
-            return (read is not None and read.returncode != 0 and listed is not None
-                    and f"?{sha}" in listed.stdout.split())
+            if read is None or read.returncode == 0 or listed is None or f"?{sha}" not in listed.stdout.split():
+                return False
+            pack_args = [git, "-C", str(dst), "pack-objects", "--revs", "--stdout"]
+            packed = bounded_probe_run(pack_args, timeout=10, env=env, input=b"HEAD\n", text=False)
+            if packed is None or packed.stdout.startswith(b"PACK"):
+                return False
+            missing = bounded_probe_run([git, "-C", str(dst), "cat-file", "-e", sha], timeout=10, env=env)
+            if missing is None or missing.returncode == 0:
+                return False
+            allowed = bounded_probe_run(pack_args, timeout=10, env={**env, "GIT_NO_LAZY_FETCH": "0"},
+                                        input=b"HEAD\n", text=False)
+            return allowed is not None and allowed.returncode == 0 and allowed.stdout.startswith(b"PACK")
     except OSError:  # a full or unwritable temp dir: unmeasured, so not honoured
         return False
 
@@ -1296,7 +1306,7 @@ def _spawn_owned_posix_probe(argv: Sequence[str], **popen_kwargs) -> subprocess.
 def bounded_probe_run(
     argv: Sequence[str], *, timeout: float, errors: str = "replace",
     env: Mapping[str, str] | None = None, cwd: str | os.PathLike[str] | None = None,
-    raise_on_spawn_failure: bool = False, input: str | None = None, owned: bool = False, text: bool = True,
+    raise_on_spawn_failure: bool = False, input: str | bytes | None = None, owned: bool = False, text: bool = True,
 ) -> subprocess.CompletedProcess | None:
     """Deadlock-safe ``subprocess.run(argv, capture_output=True, timeout=…)`` for fail-open probes.
 

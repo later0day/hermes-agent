@@ -529,6 +529,32 @@ function gitReporting(version: string, log?: string, honours = false) {
   return bin
 }
 
+// Git 2.45.0 blocks cat-file's lazy read but pack-objects can still prefetch through upload-pack.
+// Simulate that split even on a newer real git, recording the variable seen by each probe command.
+function gitWithLazyFetchProbeBehavior(log: string, packObjects: 'prefetch' | 'fail') {
+  const dir = makeMarkers()
+  const bin = path.join(dir, 'git')
+
+  fs.writeFileSync(
+    bin,
+    `#!/bin/sh
+printf '%s %s\\n' "\${GIT_NO_LAZY_FETCH-}" "$*" >> '${log}'
+[ "$1" = --version ] && { echo 'git version 2.43.0'; exit 0; }
+case " $* " in
+  *" cat-file "*) [ "$GIT_NO_LAZY_FETCH" = 1 ] && exit 128 ;;
+  *" pack-objects "*)
+    [ "${packObjects}" = fail ] && exit 128
+    [ "$GIT_NO_LAZY_FETCH" = 1 ] && unset GIT_NO_LAZY_FETCH
+    ;;
+esac
+exec git "$@"
+`,
+    { mode: 0o755 }
+  )
+
+  return bin
+}
+
 test.skipIf(process.platform === 'win32')(
   'an automatic read is refused by a git too old to honour the per-repository pins',
   async () => {
@@ -559,6 +585,42 @@ test.skipIf(process.platform === 'win32')(
     if (realGitHonoursNoLazyFetch) {
       assert.ok(await repoStatus(dir, gitReporting('2.43.0', undefined, true)))
     }
+  }
+)
+
+test.skipIf(process.platform === 'win32')(
+  'the lazy-fetch capability probe rejects a git whose pack-objects still prefetches',
+  async () => {
+    const dir = makeRepo()
+    const log = path.join(makeMarkers(), 'argv')
+    const mixedGit = gitWithLazyFetchProbeBehavior(log, 'prefetch')
+
+    git(dir, 'config', 'remote.origin.promisor', 'true')
+
+    assert.equal(await repoStatus(dir, mixedGit), null)
+
+    const calls = fs.readFileSync(log, 'utf8')
+
+    assert.match(calls, /^1 .* cat-file -p /m)
+    assert.match(calls, /^1 .* pack-objects --revs --stdout --all$/m)
+  }
+)
+
+test.skipIf(process.platform === 'win32')(
+  'the lazy-fetch capability probe does not accept arbitrary pack-objects failures',
+  async () => {
+    const dir = makeRepo()
+    const log = path.join(makeMarkers(), 'argv')
+    const brokenGit = gitWithLazyFetchProbeBehavior(log, 'fail')
+
+    git(dir, 'config', 'remote.origin.promisor', 'true')
+
+    assert.equal(await repoStatus(dir, brokenGit), null)
+
+    const calls = fs.readFileSync(log, 'utf8')
+
+    assert.match(calls, /^1 .* pack-objects --revs --stdout --all$/m)
+    assert.match(calls, /^0 .* pack-objects --revs --stdout --all$/m)
   }
 )
 

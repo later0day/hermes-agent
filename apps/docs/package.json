@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "npm run build:vercel",
+    "build": "npm run build:vercel && node scripts/postbuild.mjs",
     "build:vercel": "next build",
     "search:sync": "fumadocs-mdx && node --import tsx scripts/sync-search.mjs",
     "start": "next start",

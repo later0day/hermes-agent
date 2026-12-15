@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { transformResultUrl } from '../src/lib/search.ts';
+import { existsSync } from 'node:fs';
+import { publicSearchConfig, transformResultUrl } from '../src/lib/search.ts';
 
 test('canonical-origin results become root-relative links that keep query and hash', () => {
   assert.equal(
@@ -24,4 +25,24 @@ test('search results reject foreign, malformed and non-docs destinations', () =>
     'https://hermesagent.com/docsite/page',
     'https://hermesagent.com/private',
   ]) assert.equal(transformResultUrl(url), null, url);
+});
+
+test("static export uses packaged public search config when env is absent", () => {
+  const saved = [process.env.NEXT_PUBLIC_ALGOLIA_APP_ID, process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_KEY];
+  delete process.env.NEXT_PUBLIC_ALGOLIA_APP_ID;
+  delete process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_KEY;
+  try {
+    const config = publicSearchConfig();
+    assert.ok(existsSync(new URL("../src/lib/search-config.json", import.meta.url)));
+    assert.ok(!existsSync(new URL("../public/search-config.json", import.meta.url)));
+    assert.ok(config.appId);
+    assert.ok(config.apiKey);
+    assert.equal(typeof config.indexName, "string");
+    assert.ok(config.indexName);
+  } finally {
+    if (saved[0] === undefined) delete process.env.NEXT_PUBLIC_ALGOLIA_APP_ID;
+    else process.env.NEXT_PUBLIC_ALGOLIA_APP_ID = saved[0];
+    if (saved[1] === undefined) delete process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_KEY;
+    else process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_KEY = saved[1];
+  }
 });

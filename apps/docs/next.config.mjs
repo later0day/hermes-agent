@@ -9,7 +9,6 @@ const withMicrofrontends = microfrontends
   ? (await import('@vercel/microfrontends/next/config')).withMicrofrontends
   : undefined;
 // Keep the traditional local static build, without disabling the upstream dev/server routes.
-const staticExport = process.env.NEXT_PHASE === 'phase-production-build' && !microfrontends;
 
 const runtime = {
   redirects,
@@ -49,8 +48,13 @@ const runtime = {
   },
 };
 
-const config = withMDX({
-  ...(staticExport ? { output: 'export' } : runtime),
+function createConfig(phase) {
+  const staticExport = phase === "phase-production-build" && !microfrontends;
+  const config = withMDX({
+  ...(staticExport ? { output: 'export' } : {
+    ...runtime,
+    pageExtensions: ['mdx', 'md', 'jsx', 'js', 'tsx', 'ts', 'runtime.ts'],
+  }),
   agentRules: false,
   skipProxyUrlNormalize: true,
   trailingSlash: false,
@@ -61,9 +65,14 @@ const config = withMDX({
   turbopack: { root: appDir },
   outputFileTracingExcludes: { '/docs/**': ['./public/**', './tests/**', './og/design/**'] },
 });
+  return config;
+}
 
 // app/docs already owns the /docs route. A Next basePath would duplicate it;
 // embedded static exports customize their public mount through assetPrefix/urls.ts.
-export default microfrontends
-  ? withMicrofrontends(config, { appName: 'hermes-docs' })
-  : { ...config, assetPrefix };
+export default function nextConfig(phase) {
+  const config = createConfig(phase);
+  return microfrontends
+    ? withMicrofrontends(config, { appName: "hermes-docs" })
+    : { ...config, assetPrefix };
+}
