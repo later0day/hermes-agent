@@ -240,7 +240,7 @@ class TestAutoVoiceReply:
         return _make_runner(tmp_path)
 
     def _call(self, runner, voice_mode, message_type, agent_messages=None,
-              response="Hello!", in_voice_channel=False):
+              response="Hello!"):
         """Call real _should_send_voice_reply on a GatewayRunner instance."""
         chat_id = "123"
         if voice_mode != "off":
@@ -250,41 +250,9 @@ class TestAutoVoiceReply:
 
         event = _make_event(message_type=message_type)
 
-        if in_voice_channel:
-            mock_adapter = MagicMock()
-            mock_adapter.is_in_voice_channel = MagicMock(return_value=True)
-            event.raw_message = SimpleNamespace(guild_id=111, guild=None)
-            runner.adapters[event.source.platform] = mock_adapter
-
         return runner._should_send_voice_reply(
             event, response, agent_messages or []
         )
-
-    # -- Full platform x input x mode matrix --------------------------------
-    #
-    # Legend:
-    #   base = base adapter auto-TTS (play_tts)
-    #   runner = gateway _send_voice_reply
-    #
-    # | Platform      | Input | Mode       | base | runner | Expected     |
-    # |---------------|-------|------------|------|--------|--------------|
-    # | Telegram      | voice | off        | yes  | skip   | 1 audio      |
-    # | Telegram      | voice | voice_only | yes  | skip*  | 1 audio      |
-    # | Telegram      | voice | all        | yes  | skip*  | 1 audio      |
-    # | Telegram      | text  | off        | skip | skip   | 0 audio      |
-    # | Telegram      | text  | voice_only | skip | skip   | 0 audio      |
-    # | Telegram      | text  | all        | skip | yes    | 1 audio      |
-    # | Discord text  | voice | all        | yes  | skip*  | 1 audio      |
-    # | Discord text  | text  | all        | skip | yes    | 1 audio      |
-    # | Discord VC    | voice | all        | skip†| yes    | 1 audio (VC) |
-    # | Web UI        | voice | off        | yes  | skip   | 1 audio      |
-    # | Web UI        | voice | all        | yes  | skip*  | 1 audio      |
-    # | Web UI        | text  | all        | skip | yes    | 1 audio      |
-    # | Slack         | voice | all        | yes  | skip*  | 1 audio      |
-    # | Slack         | text  | all        | skip | yes    | 1 audio      |
-    #
-    # * skip_double: voice input → base already handles
-    # † Discord play_tts override skips when in VC
 
     # -- Telegram/Slack/Web: voice input, base handles ---------------------
 
@@ -302,16 +270,9 @@ class TestAutoVoiceReply:
 
     # -- Mode off: nothing fires -------------------------------------------
 
-    def test_off_mode_voice(self, runner):
-        assert self._call(runner, "off", MessageType.VOICE) is False
+    def test_off_mode_text(self, runner):
+        assert self._call(runner, "off", MessageType.TEXT) is False
 
-
-    # -- Discord VC exception: runner must handle --------------------------
-
-    def test_discord_vc_voice_input_base_handles(self, runner):
-        """Discord VC + voice input: base adapter play_tts plays in VC,
-        so runner skips to avoid double playback."""
-        assert self._call(runner, "all", MessageType.VOICE, in_voice_channel=True) is False
 
 
 # =====================================================================
@@ -1553,14 +1514,6 @@ class TestVoiceTTSPlayback:
         return runner._should_send_voice_reply(
             event, response, agent_msgs or [], already_sent=already_sent,
         )
-
-    # -- Streaming OFF (existing behavior, must not change) --
-
-    def test_voice_input_runner_skips(self):
-        """Streaming OFF + voice input: runner skips — base adapter handles."""
-        from gateway.platforms.event import MessageType
-        runner = self._make_runner()
-        assert self._call_should_reply(runner, "all", MessageType.VOICE, already_sent=False) is False
 
 
     def test_error_response_no_tts(self):

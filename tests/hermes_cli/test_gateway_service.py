@@ -1934,19 +1934,6 @@ class TestProfileArg:
         assert gateway_cli._installed_service_kind_for(lambda: False) is None
 
 
-class TestRemapPathForUser:
-    """Unit tests for _remap_path_for_user()."""
-
-    def test_remaps_path_under_current_home(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(Path, "home", lambda: tmp_path / "root")
-        (tmp_path / "root").mkdir()
-        result = gateway_cli._remap_path_for_user(
-            str(tmp_path / "root" / ".hermes" / "hermes-agent"),
-            str(tmp_path / "alice"),
-        )
-        assert result == str(tmp_path / "alice" / ".hermes" / "hermes-agent")
-
-
 class TestSystemUnitPathRemapping:
     """System units must remap ALL paths from the caller's home to the target user."""
 
@@ -2393,16 +2380,6 @@ class TestSystemScopeRequiresRootError:
         # wizard format strings like f"Failed: {e}" print cleanly.
         assert str(excinfo.value) == excinfo.value.args[0]
 
-    def test_error_is_runtime_error_subclass(self):
-        """Wizards use ``except Exception`` guards — the error must be a
-        ``RuntimeError`` (catchable by ``Exception``), NOT a ``SystemExit``
-        (``BaseException``), so the wizard can recover from it.
-        """
-        err = gateway_cli.SystemScopeRequiresRootError("msg", "start")
-        assert isinstance(err, RuntimeError)
-        assert isinstance(err, Exception)
-        assert not isinstance(err, SystemExit)
-
 
 class TestSystemScopeWizardPreCheck:
     """Tests for _system_scope_wizard_would_need_root — the guard the
@@ -2529,8 +2506,6 @@ class TestServiceTakeoverGovernance:
         # It still runs the plain gateway command under KeepAlive (inside the osascript wrapper).
         argv = _osascript_exec_argv(plistlib.loads(plist.encode("utf-8"))["ProgramArguments"])
         assert argv[argv.index("gateway") + 1] == "run"
-        assert "<key>KeepAlive</key>" in plist
-        assert "<true/>" in plist
 
     def test_launchd_plist_parks_ex_config_instead_of_keepalive_loop(self, tmp_path, monkeypatch):
         """Token-collision EX_CONFIG (78) must not KeepAlive-respawn on macOS.

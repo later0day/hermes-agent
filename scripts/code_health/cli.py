@@ -12,7 +12,7 @@ from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
-from scripts.code_health import gitio
+from scripts.code_health import basecache, gitio
 from scripts.code_health.compare import compare
 from scripts.code_health.config import in_scope
 from scripts.code_health.measure import Measurer
@@ -150,9 +150,11 @@ def run(repo: Path, base: str | list[str], head: str | None, as_json: bool = Fal
     groups = []
     for base in bases:
         base_measurer = Measurer(
-            repo, ruff, known_env=gitio.known_env_names(repo, base),
+            repo, ruff, known_env=basecache.known_env_names(repo, base),
             first_party=gitio.first_party_names(repo, base) | gitio.first_party_names(repo, head))
-        base_m = base_measurer.measure_base(base, base_paths[base])
+        base_m = basecache.measure_base(repo, base, base_paths[base],
+                                          basecache.engine_digest(repo, sorted(first_party)),
+                                          lambda paths: base_measurer.measure_base(base, paths))
         groups.append(compare(base_m, head_m, changes[base], gitio.module_moves(repo, head, changes[base])))
     findings = _common_findings(groups, head_m)
     apply_allows(findings, head_m)

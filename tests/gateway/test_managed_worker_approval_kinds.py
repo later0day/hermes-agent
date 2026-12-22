@@ -106,16 +106,17 @@ def test_worker_notification_forwards_card_fields_without_queue_provenance(monke
     channel = SimpleNamespace(send=lambda message, **payload: sent.append((message, payload)))
     controls = object.__new__(WorkerControls)
     controls.channel, controls.route = channel, "route"
-    acknowledged = []
-    monkeypatch.setattr(approval, "ack_gateway_approval", lambda route, request_id: acknowledged.append((route, request_id)))
+    observed = []
+    monkeypatch.setattr(approval, "observe_gateway_settle",
+                        lambda route, request_id, callback: observed.append((route, request_id)) or False)
     data = {"request_id": "card-worker", "command": "", "description": "approval", "kind": kind,
             "pattern_key": "private-queue-key", "pattern_keys": ["private-queue-key"], **fields}
 
     controls.approval(data)
 
     expected = {key: value for key, value in data.items() if key not in {"pattern_key", "pattern_keys"}}
-    assert sent == [("approval", {"data": expected})]
-    assert acknowledged == [("route", "card-worker")]
+    assert sent == [("approval", {"data": expected}), ("prompt_settled", {"prompt_id": "card-worker"})]
+    assert observed == [("route", "card-worker")]
 
 
 def test_owner_accepts_folder_fields_and_returns_the_reason_to_the_worker():
@@ -142,6 +143,7 @@ def test_owner_accepts_folder_fields_and_returns_the_reason_to_the_worker():
 
 def test_managed_worker_reason_frame_reaches_the_real_queue_resolver(monkeypatch):
     owner = object.__new__(ManagedWorker)
+    owner.handed_off = False
     owner.closed = threading.Event()
     owner.commands = queue.Queue()
     owner.respond("approval", "worker-folder", "deny", "Private files")
@@ -164,7 +166,7 @@ def test_managed_worker_reason_frame_reaches_the_real_queue_resolver(monkeypatch
     monkeypatch.setattr(approval, "resolve_gateway_approval",
                         lambda route, choice, **kwargs: resolved.append((route, choice, kwargs)) or 1)
 
-    controls.read()
+    controls._read_controls(controls.stream)
 
     assert resolved == [("route", "deny", {"request_id": "worker-folder", "reason": "Private files"})]
     assert controls.finish.is_set()

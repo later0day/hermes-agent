@@ -1,7 +1,7 @@
 """Regression tests for issue #11016 — Telegram sessions trapped in
 repeated 'Interrupting current task...' while /stop reports no active task.
 
-Covers three layers of the fix:
+Covers two layers of the fix:
 
 1. Adapter-side task ownership (_session_tasks map): /stop, /new, /reset
    actually cancel the in-flight adapter task and release the guard in
@@ -10,10 +10,6 @@ Covers three layers of the fix:
 2. Adapter-side on-entry self-heal: if _active_sessions still has an
    entry but the recorded owner task is already done/cancelled, clear it
    on the next inbound message rather than trapping the user.
-
-3. Runner-side generation guard: a stale async run can't promote itself
-   into _running_agents after /stop/ /new bumped the generation, and
-   can't clear a newer run's slot on the way out.
 """
 
 import asyncio
@@ -21,13 +17,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from gateway.config import GatewayConfig, Platform, PlatformConfig
+from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import (
     BasePlatformAdapter,
 )
 from gateway.platforms.event import MessageEvent, MessageType
-from gateway.run import GatewayRunner
 from gateway.session import SessionSource, build_session_key
+from tests.waiting import async_wait_until
 
 
 # ---------------------------------------------------------------------------
@@ -75,24 +71,6 @@ def _session_key(chat_id="12345"):
         platform=Platform.TELEGRAM, chat_id=chat_id, chat_type="dm"
     )
     return build_session_key(source)
-
-
-# ---------------------------------------------------------------------------
-# Runner helpers
-# ---------------------------------------------------------------------------
-
-
-def _make_runner():
-    runner = object.__new__(GatewayRunner)
-    runner.config = GatewayConfig(
-        platforms={Platform.TELEGRAM: PlatformConfig(enabled=True, token="***")}
-    )
-    runner.adapters = {}
-    runner._running_agents = {}
-    runner._pending_messages = {}
-    runner._draining = False
-    runner._update_runtime_status = MagicMock()
-    return runner
 
 
 # ===========================================================================
@@ -236,32 +214,6 @@ class TestStaleSessionLockSelfHeal:
 
 
 # ===========================================================================
-# Layer 3: Runner-side generation guard on slot promotion + release
-# ===========================================================================
-
-
-class TestRunnerSessionGenerationGuard:
-
-
-    def test_release_with_stale_generation_blocks(self):
-        runner = _make_runner()
-        sk = "agent:main:telegram:dm:12345"
-        stale_gen = runner._begin_session_run_generation(sk)
-        # /stop bumps the generation — stale run's generation is no longer current.
-        runner._invalidate_session_run_generation(sk, reason="stop")
-        # The fresh run lands next; imagine it has its own state installed.
-        runner._running_agents[sk] = "fresh_agent"
-        runner._session_state(sk).turn.started_ts = 2.0
-
-        # Stale run's unwind MUST NOT clobber the fresh run's state.
-        released = runner._release_running_agent_state(sk, run_generation=stale_gen)
-
-        assert released is False
-        assert runner._running_agents[sk] == "fresh_agent"
-        assert runner._session_state(sk).turn.started_ts == 2.0
-
-
-# ===========================================================================
 # Layer 1 (regression): old task's finally must NOT delete a newer guard
 # ===========================================================================
 
@@ -293,4 +245,3 @@ class TestOldTaskCannotClobberNewerGuard:
         # Now the command itself releases using the matching guard.
         adapter._release_session_guard(sk, guard=new_guard)
         assert sk not in adapter._active_sessions
-

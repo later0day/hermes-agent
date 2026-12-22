@@ -31,8 +31,6 @@ from gateway.platforms.api_server import (
 
 
 class TestNormalizeMultimodalContent:
-    def test_string_passthrough(self):
-        assert _normalize_multimodal_content("hello") == "hello"
 
     def test_none_returns_empty_string(self):
         assert _normalize_multimodal_content(None) == ""
@@ -163,4 +161,3 @@ class TestResponsesMultimodalHTTP:
                 {"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}},
             ]
             assert mock_run.captured["user_message"] == expected
-

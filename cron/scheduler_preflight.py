@@ -389,8 +389,8 @@ def _snapshot(items) -> tuple:
 
 
 class SharedRouteAdapters:
-    """Read-only adapter map for a credentialless satellite profile. ``get(platform, target)``
-    resolves the PRIMARY adapter iff the inbound route matcher (``ProfileRoute.matches``) accepts
+    """Read-only adapter map for a secondary profile. On unowned platforms, ``get(platform, target)``
+    resolves the primary native bot only if the inbound route matcher (``ProfileRoute.matches``) accepts
     the target; anything else (unmatched target, disabled route, other profile, or target-less
     ``get(platform)``) is a miss — fail closed, never the default bot. ``dispatch_routes`` are the
     shared bot's routes for every profile (default: the primary home's; ``None`` — the read failed —
@@ -398,9 +398,9 @@ class SharedRouteAdapters:
     the same profile, as dispatch would pick it. Build cron's view with
     ``shared_route_adapters_for_current_home`` so both tables come from one read.
 
-    A profile with a bot of its own on another platform passes it as ``own_adapters``/``owned``: a
-    platform it owns is served by its own adapter alone (a dropped bot is a miss, never the primary's),
-    every other platform rides the routed primary as above — the per-platform credential boundary of
+    On platforms in ``own_adapters`` or ``owned``, only the profile's own adapter may send, even
+    if that bot disconnects. Other platforms may use a routed native bot or the shared Relay.
+    This preserves the per-platform credential boundary of
     ``GatewayRunner._is_shared_bot_satellite(profile, platform)``. Live references (or zero-arg
     callables returning them) are kept rather than snapshotted so in-flight jobs see reconnects and
     credential hot-adds before delivery.
@@ -431,7 +431,14 @@ class SharedRouteAdapters:
         return owned if owned is not None else ()
 
     def __bool__(self) -> bool:
-        return bool(self._primary) and bool(self._routes)
+        return bool(self.relay_adapters()) or (bool(self._primary) and bool(self._routes))
+
+    def relay_adapters(self) -> dict:
+        """Expose only the shared Relay; delivery checks fronting and this profile's opt-out."""
+        from gateway.config import Platform
+
+        relay = self._primary.get(Platform.RELAY)
+        return {Platform.RELAY: relay} if relay is not None else {}
 
     def owns(self, platform) -> bool:
         """Whether the profile has a bot of its own on *platform* (connected or not)."""

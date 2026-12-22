@@ -154,7 +154,7 @@ def test_finished_worker_keeps_its_result_on_slow_or_nonzero_exit(tmp_path, monk
                                 pass
                             finally:
                                 release_close.set()
-                            second_worker, _ = await second_spawn
+                            second_worker, _, _ = await second_spawn
                         finally:
                             if second_worker is not None:
                                 await managed._release_managed_worker(
