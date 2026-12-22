@@ -28,9 +28,31 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from gateway.authz_mixin import GatewayAuthorizationMixin
 from gateway.config import GatewayConfig, Platform, PlatformConfig
 from gateway.session import SessionSource
+
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
+@pytest.fixture(autouse=True)
+def _dingtalk_registration():
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    entry = PlatformEntry(
+        name="dingtalk", label="DingTalk", adapter_factory=lambda _config: None,
+        check_fn=lambda: True, source="plugin",
+        allowed_users_env="DINGTALK_ALLOWED_USERS", allow_all_env="DINGTALK_ALLOW_ALL_USERS",
+    )
+    scope = platform_registry.current_scope_key()
+    previous = platform_registry.snapshot_registration("dingtalk", scope=scope)
+    platform_registry.register(entry, scope=scope)
+    try:
+        yield
+    finally:
+        platform_registry.restore_registration("dingtalk", (entry, None), previous, scope=scope)
+
 
 _ENV_KEYS = (
     "DINGTALK_ALLOW_ALL_USERS",
@@ -48,7 +70,7 @@ def _clear_env(monkeypatch) -> None:
 def _runner(config: GatewayConfig) -> GatewayAuthorizationMixin:
     runner = object.__new__(GatewayAuthorizationMixin)
     runner.config = config
-    runner.adapters = {Platform.DINGTALK: SimpleNamespace(enforces_own_access_policy=False)}
+    runner.adapters = {_DINGTALK: SimpleNamespace(enforces_own_access_policy=False)}
     runner.pairing_store = MagicMock()
     runner.pairing_store.is_approved.return_value = False
     return runner
@@ -59,13 +81,13 @@ def _config(*, allow_all_users=None) -> GatewayConfig:
     if allow_all_users is not None:
         extra["allow_all_users"] = allow_all_users
     return GatewayConfig(
-        platforms={Platform.DINGTALK: PlatformConfig(enabled=True, extra=extra)}
+        platforms={_DINGTALK: PlatformConfig(enabled=True, extra=extra)}
     )
 
 
 def _source() -> SessionSource:
     return SessionSource(
-        platform=Platform.DINGTALK,
+        platform=_DINGTALK,
         user_id="stranger",
         chat_id="cid-1",
         user_name="stranger",

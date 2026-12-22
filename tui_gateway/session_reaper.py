@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
+import logging
 import queue
 import secrets
 import threading
@@ -18,6 +19,9 @@ from typing import Any, Callable
 from tui_gateway._env import env_float
 
 from .method_ctx import bind_module
+from .session_lifecycle import _close_session_by_id
+
+logger = logging.getLogger(__name__)
 
 
 # ── Flush-on-kill + periodic incremental flush ───────────────────────────
@@ -156,7 +160,7 @@ def _stop_turns_before_exit(budget_s: float | None = None) -> None:
             t.join(max(0.0, until - time.monotonic()))
 
     _join(deadline - budget / 2)
-    from tools.environments.base import kill_live_foreground_processes
+    from terminal_backends.environment_foreground import kill_live_foreground_processes
     kill_live_foreground_processes(now=True)
     _join(deadline)
 
@@ -276,6 +280,8 @@ def _session_is_evictable(sid: str, session: dict, now: float) -> bool:
 
 
 def _reap_idle_sessions() -> None:
+    from tui_gateway.server import _sessions
+
     now = time.time()
     try:  # piggyback the incremental flush on the reaper tick — no new timer subsystem
         _flush_dirty_sessions()

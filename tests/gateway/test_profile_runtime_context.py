@@ -19,10 +19,12 @@ from gateway.session import (
 )
 from gateway.source_agent_binding import SourceAgentBindingStore
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def _make_source() -> SessionSource:
     return SessionSource(
-        platform=Platform.DINGTALK,
+        platform=_DINGTALK,
         chat_id="chat-1",
         chat_type="group",
         user_id="user-1",
@@ -117,7 +119,7 @@ def test_named_profile_scope_does_not_inherit_launch_terminal_cwd(tmp_path, monk
     source = _bind_source(runner, _make_source())
 
     with runner._profile_scope_for_source(source):
-        from tools.terminal_scope import terminal_env
+        from terminal_backends.terminal_scope import terminal_env
 
         assert terminal_env("TERMINAL_CWD") == str(Path.home())
     assert os.environ["TERMINAL_CWD"] == "/launch/project"

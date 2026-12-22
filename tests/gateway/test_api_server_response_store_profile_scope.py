@@ -49,7 +49,7 @@ async def test_a_profile_key_never_reaches_another_profiles_responses(tmp_path, 
     monkeypatch.setenv("HERMES_HOME", str(home))
 
     adapter = APIServerAdapter(PlatformConfig(enabled=True, extra={"key": DEFAULT}))
-    adapter.gateway_runner = type("_Runner", (), {"config": GatewayConfig(multiplex_profiles=True)})()
+    adapter.gateway_runner = type("_Runner", (), {"config": GatewayConfig(multiplex_profiles=True), "_persist_active_agents": lambda self: None})()
     ss.set_multiplex_active(True)
     runs = []
 

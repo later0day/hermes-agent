@@ -12,8 +12,8 @@ from gateway.session_controls import AuthorityConnection
 from gateway.session_managed_worker import ManagedWorker, _prompt_frame
 from gateway.session_pending_controls import PendingControls
 from persistence.core.errors import AuthorityRefusal
-from tools import approval
-from tools.approval_gateway_wait import _ApprovalEntry
+from approval import gate as approval
+from approval.gateway_wait import _ApprovalEntry
 from tui_gateway.contracts.canonical_sessions import CanonicalApprovalParams, CanonicalPendingPrompt
 
 
@@ -150,6 +150,7 @@ def test_managed_worker_reason_frame_reaches_the_real_queue_resolver(monkeypatch
 
     controls = object.__new__(WorkerControls)
     controls.route = "route"
+    controls.stream = object()
     controls.agent = None
     controls.stopped = threading.Event()
     controls.finish = threading.Event()

@@ -64,8 +64,9 @@ async def worker_request(connection, ref, params, *, operation):
     if set(params) != _SCOPE | extra:
         raise AuthorityRefusal('invalid_params')
     authority = connection.authority
-    claim = await authority.runner._run_in_executor_with_context(_claim, connection, ref, params)
+    claim = await authority_persistence(authority).aio.call(_claim, connection, ref, params)
     if operation == 'register':
+        require_serving(authority)
         authority._require_admission_open()
     scope = {key: params[key] for key in ('execution_id', 'session_id', 'generation')}
     if operation == 'register':
@@ -78,7 +79,8 @@ async def worker_request(connection, ref, params, *, operation):
             epoch=authority.epoch, **scope, kind='compute', adoption_secret=claim, require_idle=True))
     if 'worker:adopt' not in connection.actor.capabilities:
         raise AuthorityRefusal('permission_denied')
-    await authority.runner._run_in_executor_with_context(_verify, connection, ref, params, claim)
+    await authority_persistence(authority).aio.call(_verify, connection, ref, params, claim)
+    require_serving(authority)
     if operation == 'adopt':
         return asdict(await authority_persistence(authority).aio.worker_executions.adopt(
             epoch=authority.epoch, **scope, adoption_secret=claim))

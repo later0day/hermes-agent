@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, statSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, statSync, utimesSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -12,7 +12,11 @@ import { productOutput, publishDirectory, withProduct } from '../scripts/build/f
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 const temporary = []
-afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+const originalPath = process.env.PATH
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true })
+  process.env.PATH = originalPath
+})
 function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), 'product builders '))
   temporary.push(dir)
@@ -40,6 +44,22 @@ function webSource(source) {
   put(source, 'web/vite.config.ts', 'import { defineConfig } from "vite"; export default defineConfig({base: "/dashboard/", build: {outDir: "should-not-be-used"}});')
   put(source, 'web/public/retained.txt', 'retained public asset')
   put(source, 'web/public/favicon.ico', 'stale source icon')
+  const base = path.dirname(source)
+  put(base, 'bin/npm', `#!${process.execPath}\n// Docs dependencies are prepared by the fixture.\n`)
+  chmodSync(path.join(base, 'bin/npm'), 0o755)
+  process.env.PATH = `${path.join(base, 'bin')}${path.delimiter}${originalPath}`
+  put(source, 'apps/docs/package-lock.json', '{}')
+  put(source, 'apps/docs/scripts/postbuild.mjs', '')
+  put(source, 'apps/docs/node_modules/next/package.json', JSON.stringify({ type: 'module', bin: { next: 'bin/next.js' } }))
+  put(source, 'apps/docs/node_modules/next/bin/next.js', `
+    import { mkdirSync, writeFileSync } from 'node:fs'
+    if (process.argv.at(-1) !== 'build') throw new Error('Next must build')
+    if (process.env.HERMES_DOCS_BASE_PATH !== '/documentation') throw new Error('Wrong Docs basePath')
+    if (process.env.NEXT_PUBLIC_DOCS_BASE_PATH !== '/documentation') throw new Error('Wrong public Docs basePath')
+    mkdirSync('out/guide', { recursive: true })
+    writeFileSync('out/index.html', '<h1>Docs</h1>')
+    writeFileSync('out/guide/index.html', '<h1>Guide</h1>')
+  `)
 }
 
 test('product outputs exclude the source tree except supported generated destinations', async () => {
@@ -135,7 +155,9 @@ test('existing npm build directories can be rebuilt without adopting arbitrary o
 test('web compiles with prepared icons and workspace-local tools without writing source or tsbuildinfo', async () => {
   const { readdirSync, lstatSync } = await import('node:fs')
   function snapshot(dir) {
-    return Object.fromEntries(readdirSync(dir, { recursive: true }).sort().map(name => {
+    return Object.fromEntries(readdirSync(dir, { recursive: true }).sort().filter(name =>
+      !/^apps[/\\]docs[/\\](?:out|\.next|\.source)(?:[/\\]|$)/.test(name)
+    ).map(name => {
       const file = path.join(dir, name)
       const stat = lstatSync(file)
       return [name, stat.isFile() ? readFileSync(file).toString('base64') : 'directory or link']
@@ -154,6 +176,8 @@ test('web compiles with prepared icons and workspace-local tools without writing
   expect(readFileSync(path.join(out, 'favicon.ico'), 'utf8')).toBe('prepared icon bytes')
   expect(readFileSync(path.join(out, 'retained.txt'), 'utf8')).toBe('retained public asset')
   expect(readFileSync(path.join(out, 'index.html'), 'utf8')).toContain('/dashboard/assets/')
+  expect(readFileSync(path.join(out, 'documentation/index.html'), 'utf8')).toContain('Docs')
+  expect(readFileSync(path.join(out, 'documentation/guide/index.html'), 'utf8')).toContain('Guide')
   expect(snapshot(source)).toEqual(before)
   const second = path.join(base, 'second output')
   await buildWeb({ source, icons, out: second })
@@ -393,6 +417,8 @@ function webappSource(source) {
   put(source, 'apps/desktop/package.json', '{"name":"desktop","type":"module"}')
   put(source, 'apps/desktop/index.html', '<html><body><script type="module" src="/src/main.ts"></script></body></html>')
   put(source, 'apps/desktop/src/main.ts', 'import { answer } from "../../shared/src/value"; document.body.textContent = answer;')
+  put(source, 'apps/desktop/scripts/preload-main-bundle.mjs',
+    readFileSync(path.join(repo, 'apps/desktop/scripts/preload-main-bundle.mjs'), 'utf8'))
   put(source, 'apps/shared/package.json', '{"name":"shared"}')
   put(source, 'apps/shared/src/value.ts', 'export const answer: string = "browser renderer";')
   put(source, 'web/package.json', '{"name":"web"}')
@@ -539,4 +565,51 @@ test('a desktop bundle build compiles the Webapp in its prepared checkout, besid
   expect(readFileSync(path.join(out, 'index.html'), 'utf8')).toContain('<script')
   expect(productCurrent({ source, product: 'webapp', out })).toBe(true)
   expect(existsSync(path.join(source, 'apps/desktop/dist-webapp'))).toBe(false)
+}, 60_000)
+
+test('Webapp builds preload the dynamic main bundle and its static CSS without preloading lazy chunks or altering Electron', async () => {
+  const { buildWebapp } = await import('../scripts/build/webapp.mjs')
+  const { mirrorWebappInputs } = await import('../apps/desktop/scripts/build-webapp.mjs')
+  const base = fixture()
+  const source = path.join(base, 'source')
+  const workspace = path.join(base, 'workspace')
+  const out = path.join(source, 'apps/desktop/dist-webapp')
+  webappSource(source)
+  put(source, 'apps/desktop/vite.config.mjs', 'export default { base: "./", build: { minify: false } }\n')
+  put(source, 'apps/desktop/index.html', '<!doctype html><html><head><title>Hermes</title></head><body><div id="root"></div><script type="module" src="/src/entry.ts"></script></body></html>')
+  put(source, 'apps/desktop/src/entry.ts', 'export const boot = () => import("./main")\nvoid boot()\n')
+  put(source, 'apps/desktop/src/styles.css', `body { color: #111; /* ${'x'.repeat(2048)} */ }\n`)
+  put(source, 'apps/desktop/src/heavy.ts', `export const heavy = "${'h'.repeat(4096)}"\n`)
+  put(source, 'apps/desktop/src/lazy.ts', `export const lazy = "${'l'.repeat(8192)}"\n`)
+  put(source, 'apps/desktop/src/main.ts', 'import "./styles.css"\nimport { heavy } from "./heavy"\nexport const loadLazy = () => import("./lazy")\ndocument.body.textContent = heavy\n')
+  dependency(workspace, '', 'vite')
+  mirrorWebappInputs(source, workspace)
+  await buildWebapp({ source, workspace, out })
+
+  const html = readFileSync(path.join(out, 'index.html'), 'utf8')
+  const manifest = JSON.parse(readFileSync(path.join(out, 'renderer-manifest.json'), 'utf8'))
+  const mainChunk = manifest['src/main.ts']
+  const lazyChunk = manifest['src/lazy.ts']
+  const mainCss = mainChunk.css[0]
+
+  expect(html).toContain(`<link rel="modulepreload" crossorigin href="./${mainChunk.file}">`)
+  expect(html).toContain(`<link rel="preload" as="style" crossorigin href="./${mainCss}">`)
+  expect(html).not.toContain('<link rel="stylesheet"')
+  expect(html).not.toContain(lazyChunk.file)
+}, 60_000)
+
+test('a Webapp checkout without its preload plugin fails the build, whatever its Vite config is named', async () => {
+  const { buildWebapp } = await import('../scripts/build/webapp.mjs')
+  const { mirrorWebappInputs } = await import('../apps/desktop/scripts/build-webapp.mjs')
+  const base = fixture()
+  const source = path.join(base, 'source')
+  const workspace = path.join(base, 'workspace')
+  const out = path.join(source, 'apps/desktop/dist-webapp')
+  webappSource(source)
+  put(source, 'apps/desktop/vite.config.mjs', 'export default { base: "./" }\n')
+  rmSync(path.join(source, 'apps/desktop/scripts/preload-main-bundle.mjs'))
+  dependency(workspace, '', 'vite')
+  mirrorWebappInputs(source, workspace)
+  await expect(buildWebapp({ source, workspace, out })).rejects.toThrow(/preload-main-bundle\.mjs/)
+  expect(existsSync(path.join(out, 'index.html'))).toBe(false)
 }, 60_000)

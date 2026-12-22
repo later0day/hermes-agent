@@ -28,6 +28,7 @@ async def test_locked_admission_write_is_503_and_exact_retry_runs(tmp_path, monk
         return "ACK"
 
     runner = SimpleNamespace(session_store=store, _draining=False, _handle_message=answer,
+                             _persist_active_agents=lambda: None,
                              persistence=db)
     authority = await initialize_session_authority(runner, profile_id="default", instance_id="lock-owner")
     adapter = _adapter(runner, db)

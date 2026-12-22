@@ -2,7 +2,7 @@
 
 import pytest
 
-from tools.process_registry import ProcessRegistry
+from terminal_backends.process_registry import ProcessRegistry
 
 @pytest.fixture
 def registry(tmp_path, monkeypatch):
@@ -35,8 +35,8 @@ class TestWaitTimeoutClarity:
             registry.kill_process(sid)
 
     def test_wait_cap_uses_active_profile_terminal_scope(self, tmp_path, monkeypatch):
-        from tools.process_registry_wait import max_wait_timeout
-        from tools.terminal_scope import build_profile_terminal_scope, reset_terminal_scope, set_terminal_scope
+        from terminal_backends.process_registry_wait import max_wait_timeout
+        from terminal_backends.terminal_scope import build_profile_terminal_scope, reset_terminal_scope, set_terminal_scope
 
         home = tmp_path / "profile"
         home.mkdir()
@@ -62,7 +62,7 @@ class TestWaitYieldRelease:
         import threading
         import time
 
-        from tools.interrupt import request_yield
+        from tools.context import request_yield
 
         sid = _spawn_sleeper(registry)
         try:
@@ -82,7 +82,7 @@ class TestWaitYieldRelease:
             assert r["process_running"] is True
             # The process was not killed and the yield bit was consumed.
             assert registry.poll(sid)["status"] == "running"
-            from tools.interrupt import consume_yield
+            from tools.context import consume_yield
             assert not consume_yield(t.ident)
         finally:
             registry.kill_process(sid)

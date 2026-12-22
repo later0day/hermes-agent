@@ -13,10 +13,12 @@ from gateway.room_mirror_watcher import INBOUND_ROOM_NOT_ROUTED
 from gateway.run import GatewayRunner
 from gateway.session import SessionSource
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def _source() -> SessionSource:
     return SessionSource(
-        platform=Platform.DINGTALK,
+        platform=_DINGTALK,
         chat_id="cid-room-1",
         chat_type="group",
         user_id="user-1",

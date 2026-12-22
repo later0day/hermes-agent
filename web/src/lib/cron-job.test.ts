@@ -172,6 +172,14 @@ describe("cronLastResult", () => {
     });
   });
 
+  it("is amber for an iteration-cap handoff without inventing a run error", () => {
+    expect(cronLastResult({ last_status: "degraded", last_error: null })).toEqual({
+      status: "degraded",
+      tone: "warning",
+      detail: "Iteration limit reached; fallback response delivered.",
+    });
+  });
+
   it("is amber for delivery_failed and explains it from last_delivery_error", () => {
     // The agent run succeeded (last_error is null for these runs); the reason
     // lives in last_delivery_error. Must never render as green or as "unknown".

@@ -16,7 +16,7 @@ import pytest
 
 from gateway import hosted_rooms
 from persistence_assembly import open_persistence, profile_scope
-from tools.process_registry import process_registry
+from terminal_backends.process_registry import process_registry
 from tui_gateway.hosted_room_driver import room_session_title
 from tui_gateway.hosted_room_service import HostedRoomService
 

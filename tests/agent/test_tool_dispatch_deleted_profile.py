@@ -22,7 +22,7 @@ def _run_one(agent, name: str) -> tuple[list, list]:
         return json.dumps({"success": True})
 
     msg = SimpleNamespace(content="", tool_calls=[_mock_tool_call(name, "{}", f"c-{name}")])
-    with patch("model_tools.handle_function_call", side_effect=fake_dispatch):
+    with patch("tools.calls.handle_function_call", side_effect=fake_dispatch):
         agent._execute_tool_calls_sequential(msg, messages, "task-1")
     return calls, messages
 

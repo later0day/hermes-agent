@@ -22,6 +22,8 @@ from hermes_cli.profiles import write_profile_meta
 from hermes_constants import get_hermes_home
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 @pytest.fixture
 def team_home(tmp_path, monkeypatch):
@@ -59,7 +61,7 @@ def _llm_reply(monkeypatch, payload):
 
 
 def _run(text, user="u1"):
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="cidG==", chat_type="group", user_id=user)
+    source = SessionSource(platform=_DINGTALK, chat_id="cidG==", chat_type="group", user_id=user)
     return asyncio.run(GatewaySlashCommandsMixin()._handle_room_command(MessageEvent(text=text, source=source)))
 
 

@@ -65,3 +65,16 @@ def test_platform_review_summary_still_waits_for_the_post_delivery_release():
     assert sent == []
     release()
     assert sent == ['💾 Memory updated'] and published == []
+
+
+def test_dingtalk_dynamic_platform_routes_mmpf_diff_cards():
+    turn, _ = _runner(SimpleNamespace(value="dingtalk"), [])
+    turn._ctx.source.profile = "mmpf"
+    turn._review_diff_card_messages = lambda message: ["rendered-diff"]
+    turn._status_live = lambda: True
+    sent = []
+    turn._send_status_text = lambda text, metadata, msg: sent.append(text)
+    send, release = turn._make_bg_review_callbacks()
+    send({"kind": "skill_diff"})
+    release()
+    assert sent == ["rendered-diff"]

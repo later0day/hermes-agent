@@ -5,6 +5,9 @@ Design ref: docs/design/agent-room/ax-alignment.md §3 改造 1.
 
 from __future__ import annotations
 
+import sqlite3
+import threading
+
 import pytest
 
 from gateway.agent_room_held_store import (
@@ -177,3 +180,43 @@ class TestPersistenceAcrossReopen:
         assert rows[0].payload == "survive me"
         assert rows[0].room_version == 5
         s2.close()
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, AttributeError])
+def test_held_close_does_not_hide_non_sqlite_failure(failure):
+    class Connection(sqlite3.Connection):
+        def close(self) -> None:
+            raise failure("close invariant")
+
+    connection = Connection(":memory:")
+    store = object.__new__(AgentRoomHeldStore)
+    store._lock = threading.RLock()
+    store._conn = connection
+    try:
+        with pytest.raises(failure, match="close invariant"):
+            store.close()
+    finally:
+        sqlite3.Connection.close(connection)
+
+
+def test_held_close_retains_best_effort_sqlite_error():
+    class Connection(sqlite3.Connection):
+        def close(self) -> None:
+            raise sqlite3.OperationalError("test-only database failure")
+
+    connection = Connection(":memory:")
+    store = object.__new__(AgentRoomHeldStore)
+    store._lock = threading.RLock()
+    store._conn = connection
+    try:
+        store.close()
+    finally:
+        sqlite3.Connection.close(connection)
+
+
+def test_real_held_close_remains_idempotent(tmp_path):
+    store = AgentRoomHeldStore(tmp_path / "held.sqlite")
+    store.close()
+    store.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        store.list_held()

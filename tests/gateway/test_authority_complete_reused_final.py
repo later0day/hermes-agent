@@ -47,5 +47,6 @@ async def test_completion_carries_the_reused_final_flag(tmp_path, monkeypatch, r
         await asyncio.wait_for(authority.sessions['s'].task, 5)
 
     [complete] = [f['params']['payload'] for f in frames if f['params']['type'] == 'message.complete']
-    assert complete['text'] == ('answered' if reused or not streamed else None)
+    assert complete['text'] == 'answered'
+    assert complete['content'] == 'answered'
     assert complete.get('response_reused', False) is reused

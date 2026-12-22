@@ -23,9 +23,9 @@ from agent import terminal_env_registry as reg
 from agent.terminal_env_provider import TerminalEnvironmentProvider
 from hermes_scope import Scope
 from tests.waiting import wait_until
-from tools.environments import sandbox_conformance as conformance
-from tools.environments.docker import DockerEnvironment
-from tools.environments.sandbox_scope import (
+from terminal_backends import conformance
+from terminal_backends.docker import DockerEnvironment
+from terminal_backends.hosted_scope import (
     CrossAgentHandleRefused,
     SandboxIdentity,
     sandbox_identity,
@@ -148,7 +148,7 @@ class _RealDockerProvider(TerminalEnvironmentProvider):
 
     def close(self) -> None:
         from agent.runtime_scope import bind_state
-        from tools.terminal_tool_lifecycle import cleanup_vm
+        from terminal_backends.lifecycle import cleanup_vm
 
         try:
             for key, scope in self.scopes.items():
@@ -194,7 +194,8 @@ def docker_scopes(tmp_path, monkeypatch):
     monkeypatch.setenv("TERMINAL_SANDBOX_DIR", str(tmp_path / "sandboxes"))
 
     import model_tools  # registers the real tools used by conformance
-    from tools import file_tools, process_registry, terminal_tool
+    from tools import file_tools, terminal_tool
+    from terminal_backends import process_registry
 
     reg._reset_for_tests()
     run_id = uuid.uuid4().hex[:12]
@@ -285,11 +286,12 @@ def test_two_hosted_agents_are_isolated_by_real_docker(docker_scopes, tmp_path, 
         # An unscoped host checkpoint pass must omit the real hosted process. A restarted
         # registry therefore recovers nothing for either agent; A's live in-memory poll above
         # is the same-agent behavior that remains available.
-        from tools import process_registry as process_registry_module
-        from tools.process_registry import ProcessRegistry
+        from terminal_backends import process_registry as process_registry_module
+        from terminal_backends.process_registry import ProcessRegistry
 
         checkpoint = tmp_path / "processes.json"
-        monkeypatch.setattr(process_registry_module, "_checkpoint_path", lambda: checkpoint)
+        monkeypatch.setattr("terminal_backends.process_registry_checkpoint._checkpoint_path",
+                            lambda: checkpoint)
         process_registry_module.process_registry._write_checkpoint()
         assert json.loads(checkpoint.read_text(encoding="utf-8")) == []
         assert session_id not in checkpoint.read_text(encoding="utf-8")

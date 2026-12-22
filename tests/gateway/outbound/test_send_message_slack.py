@@ -120,6 +120,7 @@ def test_slack_dm_resolution_error_never_echoes_the_proxy_password(monkeypatch):
 
     from gateway.outbound.senders import _resolve_slack_user_target
 
+    monkeypatch.setattr("gateway.platforms.base._aiohttp_socks_connector", lambda proxy: None)
     for key in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy",
                 "NO_PROXY", "no_proxy", "SLACK_PROXY"):
         monkeypatch.delenv(key, raising=False)
@@ -129,3 +130,25 @@ def test_slack_dm_resolution_error_never_echoes_the_proxy_password(monkeypatch):
     assert error["error"].startswith("Slack DM resolution failed: ")
     assert "S3cretPW" not in error["error"]
     assert "InvalidURL" in error["error"]
+
+
+def test_slack_dm_resolution_error_redacts_the_real_proxy_connector(monkeypatch):
+    from gateway.outbound.senders import _resolve_slack_user_target
+
+    try:
+        __import__("aiohttp_socks")
+    except ImportError:
+        expected_exception = "InvalidURL"
+    else:
+        expected_exception = "ValueError"
+
+    for key in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy",
+                "NO_PROXY", "no_proxy", "SLACK_PROXY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://fixture:connector-password@127.0.0.1:notaport")
+    chat_id, error = asyncio.run(_resolve_slack_user_target("xoxb-test", "user:U123"))
+    assert chat_id is None
+    assert error["error"].startswith(f"Slack DM resolution failed: {expected_exception} via ")
+    assert "connector-password" not in error["error"]
+    assert "fixture" not in error["error"]
+    assert "notaport" not in error["error"]

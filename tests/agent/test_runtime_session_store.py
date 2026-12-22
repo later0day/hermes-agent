@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError
+from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError, WorkerReceiptTimeout
 
 
 def test_outbox_freezes_failed_payload_and_reopens_exclusively(tmp_path):
@@ -58,7 +58,7 @@ def test_lost_receipt_reply_replays_against_real_owner_once(tmp_path):
             calls.append(params)
             result = db.worker_executions.persist_operation(**params)
             if len(calls) == 1:
-                raise TimeoutError('worker_receipt_timeout')
+                raise WorkerReceiptTimeout('worker_receipt_timeout')
             return result
 
         store = RuntimeSessionStore(owner, scope, tmp_path / 'outbox')
@@ -161,7 +161,7 @@ def test_worker_store_persists_and_restores_the_tools_prefix_pin(tmp_path):
     from persistence_assembly import open_persistence, profile_scope
     from tests.fixtures.storage_read import session_row
     from tests.fixtures.storage_seed import seed_session
-    from tools.mcp_tool_agent import persist_agent_tool_names
+    from agent.tool_snapshot import persist_agent_tool_names
     db = open_persistence(profile_scope(home=tmp_path))
     try:
         seed_session(db, 'owned', 'cli', system_prompt='prefix')

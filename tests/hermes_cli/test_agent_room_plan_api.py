@@ -123,6 +123,41 @@ async def test_confirm_creates_room(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_confirm_missing_existing_profile_rejects_before_provisioning():
+    from hermes_cli.web_routers import rooms as ws
+
+    ws._pending_room_plans.clear()
+    plan = RoomPlan(
+        rationale="Need billing and support",
+        members=[
+            PlannedMember(profile=None, is_new=True, name="billing",
+                          description="Billing"),
+            PlannedMember(profile=None, is_new=False, name="display_only",
+                          description="Support"),
+        ],
+        room_description="Billing support room",
+    )
+    with patch("hermes_cli.profiles.list_profiles", return_value=[]), \
+         patch("gateway.agent_room_planner.plan_room", return_value=plan):
+        async with await _client() as c:
+            planned = await c.post("/api/rooms/plan", json={"requirement": "test"})
+    assert planned.status_code == 200
+
+    with patch("hermes_cli.profile_provision.provision_profile") as provision, \
+         patch("hermes_cli.profiles.write_profile_meta") as write_meta, \
+         patch("gateway.agent_room_bootstrapper.build_observer_profile") as build_observer, \
+         patch("hermes_cli.web_routers.rooms._room_store") as room_store:
+        async with await _client() as c:
+            r = await c.post("/api/rooms/plan/confirm", json={})
+
+    assert r.status_code == 422
+    provision.assert_not_called()
+    write_meta.assert_not_called()
+    build_observer.assert_not_called()
+    room_store.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_confirm_clears_pending():
     """Second confirm returns 404 after first succeeds."""
     from hermes_cli.web_routers import rooms as ws

@@ -9,9 +9,25 @@ from __future__ import annotations
 import dataclasses
 import functools
 import logging
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from agent.i18n import t
+
+if TYPE_CHECKING:
+    from pathlib import Path
+    from typing import Callable, TypedDict, TypeVar, TypeVarTuple
+
+    from gateway.platforms.base import BasePlatformAdapter
+    from gateway.session import SessionSource
+    from gateway.session_state import SessionState
+
+    _ExecutorArgs = TypeVarTuple("_ExecutorArgs")
+    _ExecutorResult = TypeVar("_ExecutorResult")
+
+    class _AgentDeleteConfirmation(TypedDict):
+        profile: str
+        code: str
+        expires_at: float
 
 logger = logging.getLogger("gateway.run")
 
@@ -33,13 +49,30 @@ class _AgentCommand:
 
 
 class GatewayAgentCommandsMixin:
+    if TYPE_CHECKING:
+        _agent_delete_confirmations: dict[str, _AgentDeleteConfirmation]
+
+        def _delivery_adapter_for(self, source: SessionSource | None) -> BasePlatformAdapter | None: ...
+        def _transport_owner(self, source: SessionSource) -> tuple[BasePlatformAdapter, str | None] | None: ...
+        def _session_key_for_source(self, source: SessionSource) -> str: ...
+        def _session_state(self, session_key: str) -> SessionState: ...
+        def _profile_name_for_source(
+            self, source: SessionSource, adapter_profile: str | None = None,
+        ) -> str | None: ...
+        def _binding_profile_for_source(self, source: SessionSource) -> str | None: ...
+        def _resume_caller_is_admin(self, source: SessionSource) -> bool: ...
+        async def _run_in_executor_with_context(
+            self, func: Callable[[*_ExecutorArgs], _ExecutorResult], *args: *_ExecutorArgs,
+        ) -> _ExecutorResult: ...
+
     def _append_agent_audit(self, action, **kwargs):
         """Best-effort append-only audit of /agent binding actions.
 
         Writes one JSON line per action to ``self._agent_audit_path``
         (``GatewaySourceBindingMixin``); a host without one, or with it set to None, skips the audit.
         """
-        if not getattr(self, "_agent_audit_path", None):
+        audit_path: Path | None = getattr(self, "_agent_audit_path", None)
+        if not audit_path:
             return
         import json as _json
         import os as _os
@@ -47,12 +80,12 @@ class GatewayAgentCommandsMixin:
 
         entry = {"action": action, "timestamp": _time.time(), **kwargs}
         try:
-            with open(self._agent_audit_path, "a", encoding="utf-8") as f:
+            with open(audit_path, "a", encoding="utf-8") as f:
                 f.write(_json.dumps(entry) + "\n")
             if _os.name == "posix":
-                _os.chmod(self._agent_audit_path, 0o600)
+                _os.chmod(audit_path, 0o600)
         except OSError:
-            logger.warning("Could not append to the /agent audit log %s", self._agent_audit_path, exc_info=True)
+            logger.warning("Could not append to the /agent audit log %s", audit_path, exc_info=True)
 
     def _active_agent_turns_for_source_binding(self, chat_level_key: str) -> list[str]:
         """Active turn keys whose source identity a binding at *chat_level_key* covers.
@@ -110,13 +143,6 @@ class GatewayAgentCommandsMixin:
                 thread_sessions_per_user=False,
             )
 
-        store = getattr(self, "_source_agent_binding_store", None)
-        if store is None:
-            from gateway.source_agent_binding import SourceAgentBindingStore
-
-            store = SourceAgentBindingStore()
-            self._source_agent_binding_store = store
-
         text = (event.text or "").strip()
         try:
             parts = shlex.split(text)
@@ -125,6 +151,13 @@ class GatewayAgentCommandsMixin:
 
         if len(parts) < 2:
             return _USAGE
+
+        store = getattr(self, "_source_agent_binding_store", None)
+        if store is None:
+            from gateway.source_agent_binding import SourceAgentBindingStore
+
+            store = SourceAgentBindingStore()
+            self._source_agent_binding_store = store
 
         action = parts[1].lower()
         args = parts[2:]

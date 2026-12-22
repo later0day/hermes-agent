@@ -8,7 +8,9 @@ from types import SimpleNamespace
 from gateway.config import Platform
 from gateway.profile_routing import ProfileRoute
 
-DING = Platform("dingtalk")
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
+DING = _DINGTALK
 ROUTES = [ProfileRoute(name="binding:c1", platform="dingtalk", profile="sat", chat_id="c1")]
 
 
@@ -25,8 +27,8 @@ def test_satellite_with_only_a_local_adapter_borrows_the_primary_for_routed_chat
     view = sp.satellite_delivery_adapters("sat", {Platform.LOCAL: local}, {DING: ding})
     assert view.get(DING, {"chat_id": "c1"}) is ding
     assert view.get(DING, {"chat_id": "other"}) is None  # unrouted chat: fail closed, never the default bot
-    assert view.get(Platform.LOCAL, {"chat_id": "x"}) is local
-    assert view.get(Platform.LOCAL) is local
+    assert view.get(Platform.LOCAL, {"chat_id": "x"}) is None
+    assert view.get(Platform.LOCAL) is None
 
 
 def test_dynamic_binding_outranks_static_dispatch_for_every_profile():

@@ -35,10 +35,10 @@ def _cron_api(**kwargs):
 
 
 def _active_cron_provider_name() -> str:
-    """Resolved cron scheduler provider name ('builtin', 'chronos', …); 'builtin' on failure."""
+    """Name of the scheduler this host runs ('builtin', 'chronos', …); 'builtin' on failure."""
     try:
-        from cron.scheduler_provider import resolve_cron_scheduler
-        return resolve_cron_scheduler().name or "builtin"
+        from cron.scheduler_provider import effective_cron_scheduler
+        return effective_cron_scheduler().name or "builtin"
     except Exception:
         return "builtin"
 
@@ -57,13 +57,20 @@ def _builtin_gateway_liveness() -> Optional[bool]:
         # The runtime lock is held for exactly the gateway's lifetime — more reliable than PID
         # scanning (find_gateway_pids transiently misses the gateway right after a restart, and
         # inside the gateway it must never say "not running"). A crashing probe is "unknown".
-        with contextlib.suppress(Exception):
-            from gateway.status import is_gateway_runtime_lock_active
-            if is_gateway_runtime_lock_active():
-                return True
+        from gateway.run_sessions_only import owner_is_sessions_only, sessions_only_active
         from hermes_cli.gateway import find_gateway_pids, named_profile_served_by_running_multiplexer
-        if find_gateway_pids():
-            return True
+        from hermes_constants import get_hermes_home
+        # The dashboard relay's ``gateway run --sessions-only`` holds the lock but runs no ticker: only
+        # a fresh heartbeat from a live writer (Desktop's in-process ticker) proves a scheduler beside it.
+        # In that gateway's own process (the cronjob tool's turn) the process flag answers for every profile.
+        sessions_only = sessions_only_active() or owner_is_sessions_only(get_hermes_home())
+        if not sessions_only:
+            with contextlib.suppress(Exception):
+                from gateway.status import is_gateway_runtime_lock_active
+                if is_gateway_runtime_lock_active():
+                    return True
+            if find_gateway_pids():
+                return True
         from cron.jobs import get_ticker_heartbeat_age, ticker_heartbeat_writer_alive
         if not _ticker_age_is_fresh(get_ticker_heartbeat_age()):
             return False
@@ -71,7 +78,7 @@ def _builtin_gateway_liveness() -> Optional[bool]:
         # record already proves. Any other writer (the in-process ticker, a shared gateway whose
         # record omits this profile) must itself still be running: a killed ticker's last stamp
         # reads fresh for ~3 minutes and would queue manual runs nobody picks up.
-        return named_profile_served_by_running_multiplexer() or ticker_heartbeat_writer_alive()
+        return (not sessions_only and named_profile_served_by_running_multiplexer()) or ticker_heartbeat_writer_alive()
     except Exception:
         return None
 
@@ -217,6 +224,8 @@ def _last_run_display(job: dict[str, Any]) -> str:
         return color("ok", Colors.GREEN)
     if last_status == "delivery_queued":
         return color("finished; delivery is still in progress", Colors.YELLOW)
+    if last_status == "degraded":
+        return color("iteration limit reached; fallback response delivered", Colors.YELLOW)
     if last_status == "delivery_failed":
         # Agent succeeded but the result never reached the user — not green; last_error is None.
         return color(f"ran, but the result was not delivered ({_short_reason(job.get('last_delivery_error'))}). "
@@ -307,7 +316,7 @@ def _job_warnings(job: dict[str, Any]) -> list[str]:
     # only job-level trace left.
     last_failure = job.get("last_failure")
     if isinstance(last_failure, dict) and last_failure.get("detail"):
-        recovered = str(job.get("last_status") or "") in {"ok", "delivery_queued"}
+        recovered = str(job.get("last_status") or "") in {"ok", "delivery_queued", "degraded"}
         lines.append(color(
             f"⚠ Last failure at {last_failure.get('at', '?')}: "
             f"{_short_reason(last_failure['detail'])}" + (" — recovered since" if recovered else ""),
@@ -342,8 +351,26 @@ def cron_tick():
     return 0
 
 
+# Ledger ``delivery_outcome`` -> what happened to the run's message, as `cron runs` prints it.
+_DELIVERY_OUTCOME_LABELS = {
+    "delivered": ("delivered", Colors.GREEN),
+    "failed": ("NOT delivered", Colors.RED),
+    "queued": ("delivery pending", Colors.YELLOW),
+    "not_configured": ("not delivered: no target", Colors.YELLOW),
+    "suppressed": ("nothing sent", Colors.DIM),
+    "suppressed_acked": ("notice withheld", Colors.DIM),
+}
+
+
+def _delivery_outcome_label(outcome: Optional[str]) -> str:
+    if not outcome:
+        return "-"
+    label, label_color = _DELIVERY_OUTCOME_LABELS.get(outcome, (outcome, Colors.DIM))
+    return color(label, label_color)
+
+
 def cron_runs(job_id: Optional[str] = None, limit: int = 20):
-    """Show indexed durable cron execution history."""
+    """Show indexed durable cron execution history, with what became of each run's message."""
     from cron.executions import list_executions
     records = list_executions(job_id=job_id, limit=limit)
     if not records:
@@ -351,6 +378,7 @@ def cron_runs(job_id: Optional[str] = None, limit: int = 20):
         return
     for record in records:
         print(f"{record.get('id', '?')}  {record.get('status', '?'):<9}  "
+              f"delivery={_delivery_outcome_label(record.get('delivery_outcome'))}  "
               f"job={record.get('job_id', '?')}  source={record.get('source', '?')}  "
               f"{record.get('claimed_at', '?')}")
         if record.get("error"):
@@ -707,7 +735,9 @@ def _cron_doctor_issues_for_job(job: dict[str, Any]) -> list[str]:
     issues: list[str] = []
     last_status = str(job.get("last_status") or "").strip().lower()
     # "delivery_failed" = the agent run succeeded; the delivery issue below reports it.
-    if last_status and last_status not in {"ok", "delivery_failed", "delivery_queued"}:
+    if last_status == "degraded":
+        issues.append("last run reached the iteration limit; fallback response delivered")
+    elif last_status and last_status not in {"ok", "delivery_failed", "delivery_queued"}:
         issues.append(f"last run failed: {str(job.get('last_error') or 'unknown error').strip()}")
     if delivery_err := str(job.get("last_delivery_error") or "").strip():
         issues.append(f"last run finished but the result was not delivered ({_short_reason(delivery_err)}). "

@@ -81,6 +81,7 @@ class StreamConsumerConfig:
     # (progressive editMessageText).  "off" is handled by the gateway.
     transport: str = "edit"
     chat_type: str = ""  # originating chat type; gates platform-specific drafts
+    continuous_segments: bool = False
 
 
 @dataclass
@@ -146,7 +147,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         # ``_run_agent_mark_streamed_delivery`` must not fire for it (#105341). Default True: every
         # other construction site (incl. the proxy path) creates consumers only when streaming is on.
         self.stream_deltas_enabled = True
-        # Only platforms needing an explicit finalize call (DingTalk AI Cards) force a
+        # Only platforms needing an explicit finalize call (e.g. AI Cards) force a
         # redundant final edit; ``is True`` keeps MagicMock adapters out.
         self._adapter_requires_finalize = getattr(adapter, "REQUIRES_EDIT_FINALIZE", False) is True
         # Telegram bounds edit retries at 5s; a fallback must not wait longer.
@@ -406,7 +407,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
 
     def close_for_approval_prompt(
         self, placeholder: str | None = None, reason: str = "Approval", reopen: bool = False,
-    ) -> asyncio.Future:
+    ) -> asyncio.Future | concurrent.futures.Future | tuple[asyncio.Future | concurrent.futures.Future, dict[str, bool]]:
         """Queue an interaction boundary (approval / clarify prompt) from sync context.
         run() finalizes the current native stream (``placeholder`` when empty), then per
         ``reopen``: False (approval; unbounded waits) degrades to one send() at got_done;
@@ -920,7 +921,8 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
 
     def _tick_ends_text(self, tick: _Tick) -> bool:
         """No more text joins this message: the turn or segment ends, or commentary resets it."""
-        return (tick.got_done or tick.got_segment_break
+        return (tick.got_done
+                or (tick.got_segment_break and not self.cfg.continuous_segments)
                 or (tick.commentary_text is not None and not self._cumulative_transport()))
 
     def _redact_settled_text(self, *, done: bool) -> int:
@@ -992,11 +994,11 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         # unlike an EDIT, which REQUIRES_EDIT_FINALIZE adapters still need a pass for.
         tick.draft_final_fresh_send = (tick.got_done and self._use_draft_streaming
                                        and self._message_id is None)
-        # Segment break finalizes so platforms needing explicit closure (DingTalk AI
-        # Cards) don't leave the segment stuck loading; it closes a preamble, not the
-        # answer.
+        # Segment breaks normally finalize platforms needing explicit closure (DingTalk
+        # AI Cards); continuous mode keeps the same card open until the turn finishes.
         tick.update_visible = await self._send_or_edit(
-            display_text, finalize=tick.got_done or tick.got_segment_break,
+            display_text,
+            finalize=tick.got_done or (tick.got_segment_break and not self.cfg.continuous_segments),
             is_turn_final=tick.got_done, redacted=True)
         self._last_edit_time = time.monotonic()
         # Lines stay in _tool_progress_lines for the next compose.
@@ -1089,7 +1091,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         "__no_edit__" (platform never returned a real id — Signal, github_comment webhook)
         must keep its sentinel or every tool boundary posts a new message; the
         continuation goes out once via _send_fallback_final."""
-        if self._cumulative_transport():
+        if self._cumulative_transport() or self.cfg.continuous_segments:
             return
         await self._ceiling_segment_end(tick)
         # If the segment-break edit or send didn't land (flood control / fallback mode, or a

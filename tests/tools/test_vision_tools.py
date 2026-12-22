@@ -53,7 +53,7 @@ class TestValidateImageUrl:
     """URL validation on the live (async) download path: urlparse-based netloc check + SSRF."""
 
     def test_accepts_valid_http_and_https_urls(self):
-        with patch("tools.url_safety.socket.getaddrinfo", return_value=_RESOLVES):
+        with patch("utils.url_safety.socket.getaddrinfo", return_value=_RESOLVES):
             assert _validate("https://example.com/image.jpg") is True
             assert _validate("http://cdn.example.org/photo.png") is True
             # CDN endpoints that redirect to images should still pass.
@@ -353,7 +353,7 @@ class TestVisionSafetyGuards:
 
         with (
             patch("tools.website_policy.check_website_access", return_value=blocked),
-            patch("tools.url_safety.is_safe_url", return_value=True),
+            patch("utils.url_safety.is_safe_url", return_value=True),
             patch("tools.vision_tools._download_image", new_callable=AsyncMock) as mock_download,
         ):
             result = json.loads(await vision_analyze_tool("https://blocked.test/cat.png", "describe"))
@@ -502,6 +502,61 @@ class TestVisionSafetyGuards:
             await _download_image("https://example.com/cat.png", dest, max_retries=1)
 
         assert dest.read_bytes() == body
+
+    @pytest.mark.asyncio
+    async def test_download_repairs_extra_oss_hostname_label(self, tmp_path):
+        from tools.vision_tools import _download_image
+
+        malformed = (
+            "https://sample-bucket.oss-cn-hangzhou.oss.aliyuncs.com/images/cat.png"
+            "?Expires=2000000000&Signature=a%2Fb&x-oss-process=image%2Fresize"
+        )
+        expected = (
+            "https://sample-bucket.oss-cn-hangzhou.aliyuncs.com/images/cat.png"
+            "?Expires=2000000000&Signature=a%2Fb&x-oss-process=image%2Fresize"
+        )
+
+        class _FakeStreamResponse:
+            url = expected
+            headers = {}
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_bytes(self):
+                yield VALID_PNG
+
+        class _FakeAsyncStream:
+            async def __aenter__(self):
+                return _FakeStreamResponse()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        with (
+            patch("tools.vision_tools.check_website_access", return_value=None),
+            patch("tools.vision_tools.httpx.AsyncClient") as mock_client_cls,
+        ):
+            mock_client = MagicMock()
+            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+            mock_client.__aexit__ = AsyncMock(return_value=False)
+            mock_client.stream.return_value = _FakeAsyncStream()
+            mock_client_cls.return_value = mock_client
+
+            await _download_image(malformed, tmp_path / "cat.png", max_retries=1)
+
+        assert mock_client.stream.call_args.args[1] == expected
+        assert (tmp_path / "cat.png").read_bytes() == VALID_PNG
+
+    def test_oss_hostname_repair_leaves_other_hosts_untouched(self):
+        from tools.vision_tools import _canonicalize_oss_media_url
+
+        urls = (
+            "https://sample-bucket.oss-cn-hangzhou.aliyuncs.com/cat.png",
+            "https://sample-bucket.oss-cn-hangzhou.oss.aliyuncs.com.evil.test/cat.png",
+            "https://example.com/cat.png",
+        )
+        assert [_canonicalize_oss_media_url(url) for url in urls] == list(urls)
 
 
 # ---------------------------------------------------------------------------

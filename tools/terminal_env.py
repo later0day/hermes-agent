@@ -23,9 +23,14 @@ Single-profile paths install no overlay, so :func:`terminal_env_get` reads
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 from contextvars import ContextVar, Token
 from typing import Dict, Iterator, Mapping, Optional
+
+from hermes_cli.config import apply_terminal_config_to_env
+
+logger = logging.getLogger(__name__)
 
 # None => no scoped overlay active; read straight from os.environ (legacy
 # single-profile behavior). A dict => the scoped profile's resolved TERMINAL_*
@@ -94,10 +99,14 @@ def build_scoped_terminal_env() -> dict[str, str]:
     the caller simply installs no overlay and legacy ``os.environ`` reads apply.
     """
     try:
-        from hermes_cli.config import apply_terminal_config_to_env
-
         # env={} => write into a fresh dict, never os.environ. override=True so
         # explicit config.yaml terminal keys are authoritative for this scope.
-        return apply_terminal_config_to_env(env={}, override=True)
-    except Exception:  # pragma: no cover - defensive; keep terminal usable
+        env: dict[str, str] = {}
+        apply_terminal_config_to_env(env=env, override=True)
+        return env
+    except Exception as exc:
+        logger.warning(
+            "Scoped terminal configuration unavailable (%s); using process environment",
+            type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
         return {}

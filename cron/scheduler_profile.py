@@ -45,7 +45,6 @@ def _job_profile_context(job_id: str, profile: Optional[str]):
     from cron import scheduler as _sched
     from hermes_cli.profiles import normalize_profile_name, resolve_profile_env
 
-    prior_override = _sched._hermes_home
     env_snapshot = os.environ.copy()
     normalized_profile = normalize_profile_name(raw_profile)
     try:
@@ -61,13 +60,11 @@ def _job_profile_context(job_id: str, profile: Optional[str]):
         # Bind the whole profile, not just its home: under multiplexing the dotenv loader deliberately
         # skips process-global writes, so file-backed credentials must come from this scoped mapping.
         with bind_profile_scope(profile_home):
-            _sched._hermes_home = profile_home
             _sched.logger.info(
                 "Job '%s': using Hermes profile '%s' (%s)",
                 job_id, normalized_profile, profile_home)
             yield normalized_profile
     finally:
-        _sched._hermes_home = prior_override
         added = set(os.environ) - set(env_snapshot)
         for key in added:
             os.environ.pop(key, None)

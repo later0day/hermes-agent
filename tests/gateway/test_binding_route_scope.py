@@ -12,6 +12,8 @@ from gateway.run import GatewayRunner
 from gateway.session import SessionSource
 from gateway.source_agent_binding import SourceAgentBindingStore
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 SERVED = [("default", Path("/p/default")), ("coder", Path("/p/coder"))]
 
 
@@ -33,7 +35,7 @@ def runner(tmp_path, monkeypatch):
 
 
 def _bound_source(runner, profile):
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="g1", chat_type="group", user_id="u")
+    source = SessionSource(platform=_DINGTALK, chat_id="g1", chat_type="group", user_id="u")
     runner._source_agent_binding_store.set_binding("source:dingtalk:group:g1", profile)
     return source
 

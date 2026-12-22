@@ -76,7 +76,7 @@ def agentproxy_selected(fake_dashboard, monkeypatch):
     monkeypatch.setenv("DASHBOARD_TOKEN", TOKEN)
     _ensure_plugins_discovered(force=True)
     yield fake_dashboard
-    from tools.terminal_tool_lifecycle import cleanup_all_environments
+    from terminal_backends.lifecycle import cleanup_all_environments
 
     cleanup_all_environments()
 
@@ -85,7 +85,7 @@ def test_terminal_tool_runs_through_the_agentproxy_plugin(agentproxy_selected):
     from tools.terminal_tool import terminal_tool
 
     ok = json.loads(terminal_tool("cd sub && pwd", task_id="ap-e2e"))
-    assert ok["exit_code"] == 0
+    assert ok["exit_code"] == 0, ok
     assert ok["output"].strip() == str(agentproxy_selected["fake_root"] / "sub")
 
     # cwd carries over between one-shot task API calls; the remote exit code comes back intact.
@@ -110,7 +110,7 @@ def test_each_profile_reaches_agentproxy_with_its_own_token_and_agent(fake_dashb
     from gateway.run import _profile_runtime_scope
     from hermes_cli.plugins import discover_plugins
     from tools.terminal_tool import terminal_tool
-    from tools.terminal_tool_lifecycle import cleanup_all_environments
+    from terminal_backends.lifecycle import cleanup_all_environments
 
     for var in ("TERMINAL_ENV", "DASHBOARD_TOKEN", "TERMINAL_AP_AGENT"):
         monkeypatch.delenv(var, raising=False)

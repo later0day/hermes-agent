@@ -21,7 +21,7 @@ class DelegatedKanbanTask:
     title: str
     body: str
     workspace: str
-    workspace_kind: str
+    workspace_kind: str | None
     workspace_path: str | None
     priority: int
     max_runtime_seconds: int | None

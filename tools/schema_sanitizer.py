@@ -1,7 +1,8 @@
 """Sanitize tool JSON schemas for strict LLM backends. llama.cpp's grammar converter fails on
 ``{"type": "object"}`` without ``properties``, bare-string schemas and ``type`` arrays; Anthropic
 rejects nullable ``anyOf`` at the top of ``input_schema``; Fireworks rejects ``default`` beside
-``$ref``; Codex rejects top-level combinators. Walks a deep copy and fixes only those shapes.
+``$ref``. Walks a deep copy and fixes only those shapes; Codex Responses strips top-level
+combinators in its transport.
 Legacy boolean ``required`` flags are removed from schema positions, lifting property-level
 ``true`` flags into the parent's required-name list; literal defaults/consts are not schemas."""
 
@@ -155,7 +156,7 @@ def _sanitize_single_tool(tool: dict) -> dict:
     # The recursive pass only handles array-form ``type: [X, "null"]``; collapse anyOf unions
     # here, keeping ``nullable: true`` so ``tools.arg_coercion._schema_allows_null`` still coerces.
     top = strip_nullable_unions(top, keep_nullable_hint=True)
-    top = _strip_top_level_combinators(top, path=name)
+    top = _strip_top_level_combinators(top, path=name, preserve_any_of=True)
     fn["parameters"] = _strip_ref_siblings(top)
     return out
 
@@ -175,14 +176,16 @@ def _strip_ref_siblings(node: Any) -> Any:
 _TOP_LEVEL_FORBIDDEN_KEYS = ("allOf", "anyOf", "oneOf", "enum", "not")
 
 
-def _strip_top_level_combinators(params: dict, *, path: str = "<tool>") -> dict:
-    """Drop combinators from the TOP level only (Codex rejects them there). They are usually
-    conditional-required hints, so validity is unchanged (handlers re-validate); nested ones
-    stay."""
+def _strip_top_level_combinators(
+    params: dict, *, path: str = "<tool>", preserve_any_of: bool = False,
+) -> dict:
+    """Drop combinators from the TOP level only; nested ones stay. Chat Completions keeps
+    non-null ``anyOf`` business constraints, while Codex Responses strips them for compatibility."""
     if not isinstance(params, dict):
         return params
     out = dict(params)
-    for key in [k for k in _TOP_LEVEL_FORBIDDEN_KEYS if k in out]:
+    for key in [k for k in _TOP_LEVEL_FORBIDDEN_KEYS
+                if k in out and not (preserve_any_of and k == "anyOf")]:
         logger.debug("schema_sanitizer[%s]: stripped top-level %r combinator "
                      "from tool parameters (strict-backend compat)", path, key)
         del out[key]

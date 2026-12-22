@@ -14,6 +14,9 @@ import pytest
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient
 
+from gateway.config import Platform
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 CID = "cidTEAMxxxxxxxxxxxxxxxxx=="
 
 
@@ -39,7 +42,7 @@ def _routed_profile(user_id: str):
 
     runner = GatewayRunner.__new__(GatewayRunner)
     return runner._binding_profile_for_source(
-        SessionSource(platform=Platform.DINGTALK, chat_id=CID, chat_type="group", user_id=user_id))
+        SessionSource(platform=_DINGTALK, chat_id=CID, chat_type="group", user_id=user_id))
 
 
 def test_dashboard_bind_routes_every_group_member_and_unbind_reverts(client):

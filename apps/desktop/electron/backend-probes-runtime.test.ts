@@ -50,8 +50,10 @@ manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
 specs = [spec for spec in manifest['project']['dependencies']
          if re.split(r'[<>=;\\[]', spec, maxsplit=1)[0].lower() in ('ruamel.yaml', 'python-dotenv')]
 assert len(specs) == 2, specs
+wheelhouse = Path(sys.prefix) / 'pm-wheelhouse'
+wheel_args = ['--offline', '--no-index', '--find-links', str(wheelhouse)] if wheelhouse.is_dir() else []
 subprocess.run([shutil.which('uv'), 'pip', 'install', '--python', sys.executable,
-                '--target', str(dependencies), '--no-deps', *specs],
+                '--target', str(dependencies), '--no-deps', *wheel_args, *specs],
                check=True, stdout=sys.stderr, timeout=60)
 selected = install_state_dir(root) / 'environments' / 'selected' / 'venv'
 site = site_packages(selected)

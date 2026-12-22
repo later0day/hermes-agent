@@ -9,7 +9,7 @@ import asyncio
 import inspect
 import logging
 import time
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from gateway.platforms.base import BasePlatformAdapter as _BasePlatformAdapter
 from gateway.stream_consumer_fences import ensure_closed_code_fences
@@ -25,6 +25,11 @@ _MAX_EDIT_BACKOFF_SECS = 30.0
 
 class StreamTransportMixin:
     """Send/edit/frame primitives and the transport-ordered ``_send_or_edit``."""
+
+    if TYPE_CHECKING:
+        _preview_message_ids: set[str]
+        _segment_preview_message_ids: set[str]
+        _on_preview_checkpoint: Callable[[set[str]], object] | None
 
     _MIN_NEW_MSG_CHARS = 4
 

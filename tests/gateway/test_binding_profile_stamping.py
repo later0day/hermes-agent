@@ -25,10 +25,12 @@ from gateway.run import GatewayRunner
 from gateway.session import SessionSource, build_session_key
 from gateway.source_agent_binding import SourceAgentBindingStore
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 def _source(chat_id="group-jb", user_id="u1", chat_type="group"):
     return SessionSource(
-        platform=Platform.DINGTALK,
+        platform=_DINGTALK,
         chat_id=chat_id,
         chat_type=chat_type,
         user_id=user_id,

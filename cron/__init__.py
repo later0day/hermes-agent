@@ -3,6 +3,12 @@ self-scheduled reminders, isolated sessions. The gateway daemon (``hermes gatewa
 the scheduler every 60 seconds; a file lock prevents duplicate execution across processes.
 """
 
+import importlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cron.scheduler import tick
+
 # The restart-safe external worker runs as ``-m cron.scheduler``, which executes this package
 # first: boot PM dependencies before ``cron.jobs`` reaches a third-party import. A no-op
 # unless ``_launch_external_cron_worker`` marked this process. See cron/worker_bootstrap.py.
@@ -22,7 +28,19 @@ from cron.jobs import (
     rearm_oneshot,
     JOBS_FILE,
 )
-from cron.scheduler import tick
+# Everything a run does after its body (status + next run, execution ledger, incidents, failure
+# copy, response/media repair, the worker's delivery queue) runs minutes after the job started. A
+# process spanning an in-place `hermes update` would resolve a first-time import there against the
+# NEW file on disk while its cached siblings are OLD (`cannot import name ...`), after the output
+# was written and before it was recorded or delivered. Load that tail with the package so it stays
+# on the generation this process booted on (tests/cron/test_completion_tail_imports.py).
+from cron import (
+    delivery_outcome, delivery_queue, incidents, lifecycle_guard, notepad, occurrences, quota_hold,
+    scheduler_authority, scheduler_failure_copy, scheduler_worker_failure, unreachable_retry,
+)
+from gateway import media_policy, media_repair, response_filters
+from gateway.outbound import send  # explicit `deliver: <platform>:<chat>` targets resolve and send here
+from hermes_cli import sqlite_util
 
 __all__ = [
     "JOBS_FILE",
@@ -37,3 +55,12 @@ __all__ = [
     "trigger_job",
     "update_job",
 ]
+
+
+def __getattr__(name: str):
+    """Resolve and cache tick on first access without importing scheduler with the package."""
+    if name != "tick":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = importlib.import_module("cron.scheduler").tick
+    globals()[name] = value
+    return value

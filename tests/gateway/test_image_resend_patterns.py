@@ -16,6 +16,9 @@ from gateway.run_turn_image_resend import (
     wants_recent_image_resend as _wants_recent_image_resend,
 )
 
+from gateway.config import Platform
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 # ── _wants_recent_image_resend ──────────────────────────────────────────────
 
@@ -200,7 +203,7 @@ async def test_resend_shortcut_redelivers_the_image_from_the_real_session_transc
             sent.append((chat_id, image_path))
 
     runner = SimpleNamespace(_session_db=AsyncSessionDB(db), _delivery_adapter_for=lambda source: Adapter())
-    source = SimpleNamespace(platform=Platform.DINGTALK, chat_id="c1")
+    source = SimpleNamespace(platform=_DINGTALK, chat_id="c1")
     event = SimpleNamespace(text="把刚才的图片重新发一下", message_id="m1")
 
     assert await maybe_resend_recent_image(runner, event, source, "s1") is None

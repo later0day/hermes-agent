@@ -59,6 +59,7 @@ def lender(tmp_path, monkeypatch):
     authorities = _Authorities((root, helper))
     adapter.gateway_runner = SimpleNamespace(
         config=GatewayConfig(multiplex_profiles=True), session_authorities=authorities,
+        _persist_active_agents=lambda: None,
         adapters={Platform.API_SERVER: adapter})
     previous = secret_scope.is_multiplex_active()
     secret_scope.set_multiplex_active(True)

@@ -41,6 +41,11 @@ def isolated_profiles(tmp_path, monkeypatch):
     return {"default": default_home, "worker_alpha": worker_home}
 
 
+@pytest.fixture()
+def one_registry_profile(monkeypatch):  # these pin the scope an external provider's hooks run in, not the fallback
+    monkeypatch.setattr("cron.scheduler_provider.cron_registry_profile_count", lambda *_a, **_k: 1)
+
+
 def test_standalone_jobs_remain_discoverable_for_dashboard_management(isolated_profiles):
     home = isolated_profiles["worker_alpha"]
     (home / "config.yaml").write_text("gateway:\n  standalone: true\n")
@@ -55,7 +60,7 @@ def test_standalone_jobs_remain_discoverable_for_dashboard_management(isolated_p
 
 
 def test_fire_cron_job_scopes_store_and_runtime_home_together(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     """A profile fire must execute and persist under the same profile home."""
@@ -98,7 +103,7 @@ def test_fire_cron_job_scopes_store_and_runtime_home_together(
 
 
 def test_create_registers_scheduler_inside_target_profile(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     """Dashboard create must resolve and register under the selected profile."""
@@ -192,7 +197,7 @@ def test_dashboard_create_persists_owner_and_execution_profiles(isolated_profile
 
 
 def test_notify_cron_provider_scopes_store_and_runtime_home_together(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     """Provider reconciliation must observe the mutated profile, not default."""
@@ -207,11 +212,6 @@ def test_notify_cron_provider_scopes_store_and_runtime_home_together(
     default_home = isolated_profiles["default"]
     worker_home = isolated_profiles["worker_alpha"]
     monkeypatch.setattr(scheduler, "_hermes_home", None)
-    monkeypatch.setattr(
-        _web_server_cron,
-        "_cron_profile_dicts",
-        lambda **_: [{"name": "worker_alpha"}],
-    )
     captured = {}
 
     class RecordingProvider:
@@ -528,7 +528,7 @@ async def test_blueprint_instantiation_notifies_selected_profile_provider(
 
 @pytest.mark.asyncio
 async def test_trigger_cron_job_fires_only_selected_job_and_returns_refreshed_state(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     from cron import jobs as cron_jobs
@@ -600,7 +600,7 @@ async def test_trigger_cron_job_fires_only_selected_job_and_returns_refreshed_st
 
 @pytest.mark.asyncio
 async def test_trigger_cron_job_reports_lost_claim_as_conflict(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
 
@@ -629,7 +629,7 @@ async def test_trigger_cron_job_reports_lost_claim_as_conflict(
 
 @pytest.mark.asyncio
 async def test_trigger_cron_job_forces_paused_job_atomically(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     from cron import jobs as cron_jobs
@@ -669,7 +669,7 @@ async def test_trigger_cron_job_forces_paused_job_atomically(
 
 @pytest.mark.asyncio
 async def test_trigger_paused_job_rejects_legacy_provider_without_mutating_job(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     from fastapi import HTTPException
@@ -710,7 +710,7 @@ async def test_trigger_paused_job_rejects_legacy_provider_without_mutating_job(
 
 @pytest.mark.asyncio
 async def test_trigger_cron_job_returns_refreshed_execution_failure(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     from cron import jobs as cron_jobs
@@ -744,7 +744,7 @@ async def test_trigger_cron_job_returns_refreshed_execution_failure(
 
 @pytest.mark.asyncio
 async def test_trigger_cron_job_returns_completed_snapshot_for_retained_oneshot(
-    isolated_profiles,
+    isolated_profiles, one_registry_profile,
     monkeypatch,
 ):
     from cron import jobs as cron_jobs

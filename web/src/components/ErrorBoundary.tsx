@@ -71,7 +71,6 @@ export class ErrorBoundary extends Component<
   componentDidCatch(error: Error, info: ErrorInfo): void {
     // Surface the full error + component stack for triage. The fallback UI
     // deliberately hides the raw message from end users.
-    // eslint-disable-next-line no-console
     console.error("Dashboard ErrorBoundary caught an error:", error, info);
   }
 

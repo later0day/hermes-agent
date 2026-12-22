@@ -1131,4 +1131,17 @@ export const hu: Translations = {
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
   },
+  channelsCatalog: {
+    title: "Telepíthető",
+    hint: "Üzenetküldő platformok a Hermes bővítménykatalógusából. A telepítés hozzáadja és engedélyezi a bővítményt, majd megnyitja a beállítását.",
+    badgeOfficial: "Hivatalos",
+    badgeVerified: "Ellenőrzött",
+    disclosure: "Közzététel:",
+    lazyInstallsOff: "Az automatikus bővítménytelepítés ki van kapcsolva (security.allow_lazy_installs).",
+    run: "Futtasd:",
+    install: "Telepítés",
+    installing: "Telepítés…",
+    installed: (title: string) => `${title} telepítve. Add meg a hitelesítő adatait a csatlakoztatáshoz.`,
+    installFailed: (title: string) => `Nem sikerült telepíteni: ${title}`,
+  },
 };

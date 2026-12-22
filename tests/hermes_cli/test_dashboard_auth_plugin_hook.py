@@ -170,7 +170,7 @@ def test_auth_provider_re_register_rotates_in_place():
     assert get_provider("basic") is new
 
 
-def test_profile_manager_cannot_replace_launch_home_auth_provider():
+def test_profile_manager_cannot_replace_launch_home_auth_provider(caplog):
     """Profile plugin discovery must not rotate the dashboard's auth gate."""
     manager, ctx = _real_ctx()
     launch_provider = _Basic("launch-home")
@@ -183,8 +183,12 @@ def test_profile_manager_cannot_replace_launch_home_auth_provider():
         manager=profile_manager,
     )
 
-    registration = profile_ctx.register_dashboard_auth_provider(_Basic("profile"))
+    import logging
+    with caplog.at_level(logging.DEBUG):
+        registration = profile_ctx.register_dashboard_auth_provider(_Basic("profile"))
 
+    scope_logs = [record for record in caplog.records if "from profile scope" in record.message]
+    assert len(scope_logs) == 1 and scope_logs[0].levelno == logging.DEBUG
     assert registration is None
     assert get_provider("basic") is launch_provider
     assert "basic" not in profile_manager._ownership_ledger

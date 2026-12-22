@@ -2,7 +2,7 @@
 
 Dashboard equivalent of ``hermes gateway setup``'s interactive Weixin QR login, shaped like the upstream
 WhatsApp/Telegram onboarding in ``web_routers/messaging.py``. The CLI flow
-(``plugins.platforms.weixin.adapter.qr_login``) prints an ASCII QR and blocks in a poll loop, which cannot drive a
+(the official Weixin plugin's ``qr_login``) prints an ASCII QR and blocks in a poll loop, which cannot drive a
 browser, so the same iLink protocol is decomposed into a stateless create/poll pair (``weixin_create_qr`` /
 ``weixin_poll_qr``) plus a background poller that advances a server-side session record.
 
@@ -11,6 +11,7 @@ the browser sees the scannable QR string, a coarse status and, after apply, the 
 """
 
 import asyncio
+import importlib
 import logging
 import secrets
 import threading
@@ -75,6 +76,19 @@ _weixin_onboarding_sessions: dict[str, _WeixinOnboardingSession] = {}
 _weixin_onboarding_lock = threading.RLock()
 
 
+def _weixin_adapter():
+    """Resolve the installed official plugin through the platform registry."""
+    from gateway.platform_registry import platform_registry
+    from hermes_cli.plugins import discover_plugins
+
+    discover_plugins()
+    entry = platform_registry.get("weixin")
+    module_name = getattr(getattr(entry, "adapter_factory", None), "__module__", None)
+    if not module_name:
+        raise ImportError("Weixin plugin is not installed or enabled")
+    return importlib.import_module(module_name)
+
+
 def _prune_weixin_onboarding_sessions() -> None:
     """Call with ``_weixin_onboarding_lock`` held."""
     now = time.time()
@@ -107,7 +121,7 @@ def _run_weixin_qr_poll(pairing_id: str) -> None:
     it refreshes the QR up to ``_WEIXIN_QR_MAX_REFRESH`` times (like the CLI), following any
     ``scaned_but_redirect`` host change so later polls hit the right shard.
     """
-    from plugins.platforms.weixin.adapter import weixin_create_qr, weixin_poll_qr
+    weixin = _weixin_adapter()
 
     while True:
         with _weixin_onboarding_lock:
@@ -120,7 +134,7 @@ def _run_weixin_qr_poll(pairing_id: str) -> None:
             qrcode, base_url = record.qrcode, record.base_url
 
         try:
-            status_resp = asyncio.run(weixin_poll_qr(qrcode, base_url=base_url))
+            status_resp = asyncio.run(weixin.weixin_poll_qr(qrcode, base_url=base_url))
         except Exception as exc:  # transient transport error -- keep polling
             logger.debug("weixin onboarding poll error: %s", exc, exc_info=True)
             time.sleep(1.5)
@@ -146,7 +160,7 @@ def _run_weixin_qr_poll(pairing_id: str) -> None:
                     record.status, record.error = "error", "Weixin QR expired repeatedly. Start a new QR setup."
                     return
             try:
-                fresh = asyncio.run(weixin_create_qr())
+                fresh = asyncio.run(weixin.weixin_create_qr())
             except Exception as exc:
                 logger.warning("weixin onboarding: QR refresh failed", exc_info=True)
                 with _weixin_onboarding_lock:
@@ -187,13 +201,13 @@ async def start_weixin_onboarding(body: WeixinOnboardingStart):
     if conflict := _multiplex_port_binding_conflict("weixin", body.profile):
         raise HTTPException(status_code=409, detail=conflict)
     try:
-        from plugins.platforms.weixin.adapter import check_weixin_requirements, weixin_create_qr
+        weixin = _weixin_adapter()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Weixin adapter import failed: {exc}") from exc
-    if not check_weixin_requirements():
+    if not weixin.check_weixin_requirements():
         raise HTTPException(status_code=500, detail="Weixin setup needs aiohttp and cryptography installed.")
     try:
-        qr = await weixin_create_qr()
+        qr = await weixin.weixin_create_qr()
     except Exception as exc:
         logger.exception("Weixin onboarding: QR create failed")
         raise HTTPException(status_code=502, detail=f"Could not fetch a Weixin QR code: {exc}") from exc
@@ -240,7 +254,7 @@ async def apply_weixin_onboarding(pairing_id: str, body: WeixinOnboardingApply, 
     effective_profile = body.profile or profile or record_profile
 
     def _apply():
-        from plugins.platforms.weixin.adapter import save_weixin_account
+        save_weixin_account = _weixin_adapter().save_weixin_account
         from hermes_constants import get_hermes_home
 
         with _profile_scope(effective_profile):

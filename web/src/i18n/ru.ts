@@ -1131,4 +1131,17 @@ export const ru: Translations = {
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
   },
+  channelsCatalog: {
+    title: "Доступно для установки",
+    hint: "Платформы обмена сообщениями из каталога плагинов Hermes. Установка добавляет и включает плагин, затем открывает его настройку.",
+    badgeOfficial: "Официальный",
+    badgeVerified: "Проверенный",
+    disclosure: "Раскрытие:",
+    lazyInstallsOff: "Автоматическая установка плагинов отключена (security.allow_lazy_installs).",
+    run: "Выполните:",
+    install: "Установить",
+    installing: "Установка…",
+    installed: (title: string) => `${title} установлен. Введите учётные данные, чтобы подключить его.`,
+    installFailed: (title: string) => `Не удалось установить ${title}`,
+  },
 };

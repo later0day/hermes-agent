@@ -152,7 +152,7 @@ def parse_first_hop(
                 obj = json.loads(match.group())
                 if isinstance(obj, dict):
                     parsed = obj
-            except Exception:
+            except (ValueError, RecursionError):
                 parsed = None
 
     reason = str(parsed.get("reason") or "").strip() if parsed else ""
@@ -198,8 +198,8 @@ async def classify_first_hop(
         raw = await call_raw(messages)
     except Exception as exc:
         logger.warning(
-            "first-hop classifier call failed (%s: %s); defaulting to %r",
-            type(exc).__name__, exc, default_member,
+            "first-hop classifier call failed (%s); using fallback", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
         )
         fallback = [default_member] if default_member in valid_names else (
             valid_names[:1] if valid_names else []

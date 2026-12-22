@@ -11,7 +11,7 @@ server = _server
     ("network", {"host": "downloads.example", "label": "Downloads", "risk": "Network risk"}),
 ])
 def test_approval_response_forwards_only_folder_and_site_denial_reasons(server, monkeypatch, kind, target):
-    from tools import approval
+    from approval import gate as approval
 
     server._sessions["ui-1"] = {"session_key": "agent-1", "history": []}
     data = {"request_id": "req-card", "kind": kind, **target}
@@ -28,7 +28,7 @@ def test_approval_response_forwards_only_folder_and_site_denial_reasons(server, 
 
 
 def test_approval_response_command_reason_does_not_widen_command_contract(server, monkeypatch):
-    from tools import approval
+    from approval import gate as approval
 
     server._sessions["ui-1"] = {"session_key": "agent-1", "history": []}
     monkeypatch.setattr(approval, "list_gateway_approvals",
@@ -49,7 +49,7 @@ def test_approval_response_command_reason_does_not_widen_command_contract(server
     ("network", {"host": "downloads.example", "label": "Downloads", "risk": "Network risk"}),
 ])
 def test_live_approval_answer_forwards_folder_and_site_reason(server, monkeypatch, kind, target):
-    from tools import approval
+    from approval import gate as approval
     from tui_gateway import server_requests
 
     server._sessions["ui-card"] = {"session_key": "agent-card", "history": []}
@@ -69,7 +69,7 @@ def test_live_approval_answer_forwards_folder_and_site_reason(server, monkeypatc
 
 
 def test_live_command_answer_never_gains_a_reason(server, monkeypatch):
-    from tools import approval
+    from approval import gate as approval
     from tui_gateway import server_requests
 
     server._sessions["ui-command"] = {"session_key": "agent-command", "history": []}

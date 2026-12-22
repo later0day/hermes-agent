@@ -20,8 +20,7 @@ interface MemoryDocTabsProps {
 
 const tone = (ratio: number) => (ratio > 1 ? "text-destructive" : ratio >= 0.9 ? "text-warning" : "text-muted-foreground");
 
-/** MEMORY.md / USER.md as tabs (one document at a time, full width), each showing how full it is and
- *  whether it holds unsaved edits — the inactive document stays mounted so neither is lost. */
+/** One document at a time, full width; inactive documents stay mounted so unsaved edits survive. */
 export function MemoryDocTabs({ tabs, active, onSelect, label, unsavedLabel }: MemoryDocTabsProps) {
   return (
     <div role="tablist" aria-label={label} className="flex border-b border-border">

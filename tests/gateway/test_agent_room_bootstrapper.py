@@ -16,6 +16,7 @@ milestone:
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from hermes_cli.profiles import read_profile_meta
 from gateway.agent_room_bootstrapper import (
     OBSERVER_MARKER_FILENAME,
     BootstrapError,
+    _inherit_credentials,
     build_observer_profile,
     is_observer_profile,
     observer_profile_name_for,
@@ -52,6 +54,7 @@ def hermes_home(tmp_path, monkeypatch):
     home.mkdir()
     (home / "profiles").mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
     from hermes_constants import set_hermes_home_override, reset_hermes_home_override
     token = set_hermes_home_override(str(home))
     yield home
@@ -396,3 +399,34 @@ def test_teardown_refuses_hand_crafted_profile(hermes_home):
 
     with pytest.raises(BootstrapError, match="marker missing"):
         teardown_observer_profile("hand_crafted")
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, AttributeError])
+def test_credential_copy_does_not_hide_programming_failure(hermes_home, monkeypatch, failure):
+    (hermes_home / ".env").write_text("TEST_ONLY=1\n", encoding="utf-8")
+
+    def fail_copy(source, destination):
+        raise failure("copy invariant")
+
+    monkeypatch.setattr(shutil, "copy2", fail_copy)
+    with pytest.raises(failure, match="copy invariant"):
+        _inherit_credentials(hermes_home / "observer")
+
+
+def test_credential_copy_retains_best_effort_os_failure(hermes_home, monkeypatch):
+    (hermes_home / ".env").write_text("TEST_ONLY=1\n", encoding="utf-8")
+
+    def fail_copy(source, destination):
+        raise PermissionError("test-only permission failure")
+
+    monkeypatch.setattr(shutil, "copy2", fail_copy)
+    _inherit_credentials(hermes_home / "observer")
+
+
+def test_credential_copy_keeps_private_mode(hermes_home):
+    (hermes_home / ".env").write_text("TEST_ONLY=1\n", encoding="utf-8")
+    observer = hermes_home / "observer"
+    observer.mkdir()
+    _inherit_credentials(observer)
+    assert (observer / ".env").read_text(encoding="utf-8") == "TEST_ONLY=1\n"
+    assert (observer / ".env").stat().st_mode & 0o777 == 0o600

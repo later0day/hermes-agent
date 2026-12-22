@@ -271,7 +271,7 @@ def test_route_to_member_is_registered_in_tool_registry():
     import tools.room_router_tool  # triggers module-level registry.register()
 
     reg = _reg_singleton
-    from toolsets import resolve_toolset
+    from tools.toolsets import resolve_toolset
     tools_to_include = set(resolve_toolset("room_observer"))
     filtered = reg.get_definitions(tools_to_include, quiet=True)
 
@@ -295,7 +295,7 @@ def test_route_to_member_schema_has_correct_openai_envelope():
     import tools.room_router_tool
 
     reg = _reg_singleton
-    from toolsets import resolve_toolset
+    from tools.toolsets import resolve_toolset
     tools_to_include = set(resolve_toolset("room_observer"))
     filtered = reg.get_definitions(tools_to_include, quiet=True)
 

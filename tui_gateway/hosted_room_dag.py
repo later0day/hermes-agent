@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from gateway import hosted_room_discussion as discussion
@@ -16,10 +17,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def require_db_path(db_path: Path | None) -> Path:
+    if db_path is None:
+        raise RuntimeError("hosted room operation requires a file-backed store")
+    return db_path
+
+
 def task_owners(service: HostedRoomService, room_id: str) -> dict[str, str]:
     return {
         str(task["dispatch_thread_id"]): str(task["owner"])
-        for task in dag.list_tasks(service.db_path, room_id=room_id)
+        for task in dag.list_tasks(require_db_path(service.db_path), room_id=room_id)
         if task.get("dispatch_thread_id") and task.get("owner")
     }
 
@@ -55,7 +62,7 @@ def autodispatch_next(service: HostedRoomService, room: Mapping[str, Any]) -> No
     """Claim the next unambiguous worker task and append its scheduler anchor."""
     room_id = str(room["room_id"])
     try:
-        tasks = dag.list_claimable(service.db_path, room_id=room_id)
+        tasks = dag.list_claimable(require_db_path(service.db_path), room_id=room_id)
         members = discussion.validate_roster(
             room.get("members") or [], local_profiles=service.room_profiles(room))
     except Exception:
@@ -69,7 +76,7 @@ def autodispatch_next(service: HostedRoomService, room: Mapping[str, Any]) -> No
         target = targets[0]
         anchor_thread = f"dagtask:{task['task_id']}"
         claimed = dag.claim_task_for_dispatch(
-            service.db_path, room_id=room_id, task_id=str(task["task_id"]),
+            require_db_path(service.db_path), room_id=room_id, task_id=str(task["task_id"]),
             owner=target.handle, dispatch_thread_id=anchor_thread)
         if claimed is None:
             continue
@@ -86,7 +93,7 @@ def autodispatch_next(service: HostedRoomService, room: Mapping[str, Any]) -> No
         except Exception:
             logger.exception("could not append DAG dispatch anchor for room %s task %s", room_id, task["task_id"])
             try:
-                dag.release_task(service.db_path, room_id=room_id, task_id=str(task["task_id"]))
+                dag.release_task(require_db_path(service.db_path), room_id=room_id, task_id=str(task["task_id"]))
             except Exception:
                 logger.exception("could not release DAG dispatch for room %s task %s", room_id, task["task_id"])
         return
@@ -96,7 +103,7 @@ def sweep_completed(service: HostedRoomService, room: Mapping[str, Any]) -> None
     """Complete a dispatch only after its claimed worker's reply is turn-settled."""
     room_id = str(room["room_id"])
     try:
-        pending_dispatches = dag.list_in_progress_dispatches(service.db_path, room_id=room_id)
+        pending_dispatches = dag.list_in_progress_dispatches(require_db_path(service.db_path), room_id=room_id)
     except Exception:
         logger.exception("could not list active DAG dispatches for room %s", room_id)
         return
@@ -138,7 +145,7 @@ def sweep_completed(service: HostedRoomService, room: Mapping[str, Any]) -> None
     for thread_id in settled_threads:
         try:
             completed = dag.complete_dispatched(
-                service.db_path, room_id=room_id, dispatch_thread_id=thread_id)
+                require_db_path(service.db_path), room_id=room_id, dispatch_thread_id=thread_id)
         except Exception:
             logger.exception("could not complete DAG dispatch for room %s thread %s", room_id, thread_id)
             continue

@@ -469,6 +469,8 @@ const zhUpstream: Translations = {
     userDescription: "代理对你的了解（偏好、事实、上下文）。",
     memoryPlaceholder: "# 这个代理应当记住的内容…",
     userPlaceholder: "# 代理对用户的了解…",
+    soulDescription: "代理的人格、职责与工作规则。",
+    soulPlaceholder: "# 这个代理应当如何工作…",
     empty: "（空）",
     unsavedChanges: "有未保存的更改",
     saved: "{doc} 已保存",
@@ -1646,6 +1648,19 @@ const zhUpstream: Translations = {
     uiRemoveCredential: "移除凭证",
     uiPruneCheckpoints: "清理检查点",
     uiRemoveShellHook: "移除 Shell Hook",
+  },
+  channelsCatalog: {
+    title: "可安装",
+    hint: "来自 Hermes 插件目录的消息平台。安装后会添加并启用其插件，然后打开设置。",
+    badgeOfficial: "官方",
+    badgeVerified: "已验证",
+    disclosure: "披露：",
+    lazyInstallsOff: "自动安装插件已关闭（security.allow_lazy_installs）。",
+    run: "运行：",
+    install: "安装",
+    installing: "正在安装…",
+    installed: (title: string) => `${title} 已安装。输入其凭据以完成连接。`,
+    installFailed: (title: string) => `无法安装 ${title}`,
   },
 };
 

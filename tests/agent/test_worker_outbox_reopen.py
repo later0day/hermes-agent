@@ -1,7 +1,10 @@
 """Lost worker replies reconcile by exact receipt without duplicating a write."""
+from types import SimpleNamespace
+
 import pytest
 
-from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError
+import agent.runtime_session_store as session_store
+from agent.runtime_session_store import RuntimeSessionStore, WorkerPersistenceError, WorkerReceiptTimeout
 
 
 def test_reopen_reconciles_pending_receipt_before_new_write(tmp_path):
@@ -42,7 +45,7 @@ def test_lost_receipt_reply_replays_exact_write_before_new_write(tmp_path):
         else:
             receipts[key] = (signature, {'value': params['sequence']})
         if len(calls) == 1:
-            raise TimeoutError('worker_receipt_timeout')
+            raise WorkerReceiptTimeout('worker_receipt_timeout')
         return receipts[key][1]
 
     scope = {'session_id': 's', 'execution_id': 'w', 'epoch': 1}
@@ -59,12 +62,18 @@ def test_lost_receipt_reply_replays_exact_write_before_new_write(tmp_path):
         store.close()
 
 
-def test_repeated_receipt_timeouts_stay_bounded_and_sticky(tmp_path):
+def test_repeated_receipt_timeouts_stay_bounded_and_sticky(tmp_path, monkeypatch):
+    clock = SimpleNamespace(now=1000.0)
+
+    def sleep(seconds):
+        clock.now += seconds
+    monkeypatch.setattr(session_store, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
     calls = []
 
     def owner(method, **params):
         calls.append(params)
-        raise TimeoutError('worker_receipt_timeout')
+        clock.now += 45.0
+        raise WorkerReceiptTimeout('worker_receipt_timeout')
 
     scope = {'session_id': 's', 'execution_id': 'w', 'epoch': 1}
     store = RuntimeSessionStore(owner, scope, tmp_path)
@@ -72,6 +81,7 @@ def test_repeated_receipt_timeouts_stay_bounded_and_sticky(tmp_path):
         with pytest.raises(TimeoutError, match='worker_receipt_timeout'):
             store.queue_token_counts('s', input_tokens=10)
         assert len(calls) == 4
+        assert clock.now - 1000.0 == 180.0
         assert all(row == calls[0] for row in calls)
         assert store.journal['pending'][0]['sequence'] == 1
         with pytest.raises(WorkerPersistenceError, match='worker_receipt_timeout'):

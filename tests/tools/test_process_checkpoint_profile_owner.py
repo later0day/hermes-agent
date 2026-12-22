@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from hermes_constants import reset_hermes_home_override, set_hermes_home_override
-from tools.process_registry import ProcessRegistry
+from terminal_backends.process_registry import ProcessRegistry
 
 
 def _spawn_in(registry, home: Path, tmp_path: Path, marker: str):

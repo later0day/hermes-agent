@@ -9,7 +9,7 @@ of reverse-dependencies on upstream internals that carry no stability
 guarantee:
 
     run_agent.AIAgent                       (constructor + run_conversation + close)
-    model_tools.get_tool_definitions        (raw tool schema fetch)
+    tools.schemas.get_tool_definitions       (raw tool schema fetch)
     toolsets.resolve_toolset                (toolset name -> tool names)
     agent.secret_scope.*                    (per-profile credential scoping)
     agent.auxiliary_client.{call_llm,async_call_llm}
@@ -36,7 +36,10 @@ is neither available nor wanted in every context that imports a room module.
 from __future__ import annotations
 
 import inspect
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from run_agent import AIAgent
 
 # ---------------------------------------------------------------------------
 # Contract description — the exact upstream surface the room relies on.
@@ -75,7 +78,7 @@ RUN_CONVERSATION_ROOM_KWARGS: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def import_ai_agent() -> type:
+def import_ai_agent() -> type[AIAgent]:
     """Return the official ``run_agent.AIAgent`` class."""
     from run_agent import AIAgent
 
@@ -83,13 +86,13 @@ def import_ai_agent() -> type:
 
 
 def get_tool_definitions() -> Callable[..., list[dict]]:
-    from model_tools import get_tool_definitions as _fn
+    from tools.schemas import get_tool_definitions as _fn
 
     return _fn
 
 
 def resolve_toolset() -> Callable[..., Any]:
-    from toolsets import resolve_toolset as _fn
+    from tools.toolsets import resolve_toolset as _fn
 
     return _fn
 

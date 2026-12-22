@@ -22,7 +22,7 @@ def off_path_well_known_server(tmp_path, monkeypatch):
     """Serve an off-path index through the real SSRF-safe HTTP transport."""
     # Loopback is intentionally private; opt in only this test server rather
     # than bypassing the URL-policy or guarded-fetch layers.
-    monkeypatch.setattr("tools.url_safety._global_allow_private_urls", lambda: True)
+    monkeypatch.setattr("utils.url_safety._global_allow_private_urls", lambda: True)
     root = tmp_path / "site"
     skill_dir = root / ".well-known/agent-skills/demo"
     skill_dir.mkdir(parents=True)

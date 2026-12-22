@@ -205,12 +205,19 @@ async def test_orchestrate_diamond_dag_execution_order():
         room_members=["a"],
     )
     order: list[str] = []
+    parallel_started: set[str] = set()
+    both_parallel_started = asyncio.Event()
 
     async def _disp(member, sid, msg, hist):
-        order.append(f"start:{msg.split(chr(10))[0]}")
-        await asyncio.sleep(0.01)
-        order.append(f"done:{msg.split(chr(10))[0]}")
-        return f"reply-for-{msg.split(chr(10))[0]}"
+        title = msg.split(chr(10))[0]
+        order.append(f"start:{title}")
+        if title in {"T1", "T2"}:
+            parallel_started.add(title)
+            if parallel_started == {"T1", "T2"}:
+                both_parallel_started.set()
+            await asyncio.wait_for(both_parallel_started.wait(), timeout=5)
+        order.append(f"done:{title}")
+        return f"reply-for-{title}"
 
     result = await orchestrate(tasks, room_id="r", dispatcher=_disp)
     assert result.completed == 4
@@ -308,6 +315,42 @@ async def test_m4_b5_fence_stops_orchestration():
     # T0 succeeded before fence flipped, T1 fenced
     assert result.results[0].status == "success"
     assert result.results[1].status == "fenced"
+
+
+@pytest.mark.asyncio
+async def test_fence_preserves_finished_and_skipped_results_and_counters():
+    tasks = build_subtasks(
+        [
+            {"title": "failed root", "assignee": "a"},
+            {"title": "successful root", "assignee": "a"},
+            {"title": "skipped child", "assignee": "a", "parents": [0]},
+            {"title": "active child", "assignee": "a", "parents": [1]},
+            {"title": "later skipped branch", "assignee": "a", "parents": [2]},
+            {"title": "later active branch", "assignee": "a", "parents": [3]},
+        ],
+        room_members=["a"],
+    )
+    dispatched = []
+
+    async def dispatch(member, sid, message, history):
+        dispatched.append(message)
+        if message == "failed root":
+            raise RuntimeError("root failure")
+        return "root reply"
+
+    result = await orchestrate(
+        tasks, room_id="r", dispatcher=dispatch,
+        fence_gate=lambda sid: sid.endswith(":3"),
+    )
+    assert dispatched == ["failed root", "successful root"]
+    assert result.fenced_mid_flight is True
+    assert result.total_subtasks == 6
+    assert (result.completed, result.failed, result.skipped) == (1, 1, 1)
+    assert [r.index for r in result.results] == list(range(6))
+    assert [r.status for r in result.results] == [
+        "failed", "success", "skipped_parent_failed", "fenced", "fenced", "fenced",
+    ]
+    assert result.results[1].reply == "root reply"
 
 
 @pytest.mark.asyncio

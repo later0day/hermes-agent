@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import sys
@@ -20,6 +21,8 @@ sys.path.insert(0, "/opt/hermes-agent")
 
 from agent.auxiliary_client import async_call_llm
 
+logger = logging.getLogger(__name__)
+
 MEMBERS = [
     ("customer_service", "负责处理客户的日常咨询、投诉反馈、服务引导以及客户关系维护。"),
     ("finance", "负责解答客户关于账单、发票、支付问题及财务相关的咨询。"),
@@ -27,8 +30,6 @@ MEMBERS = [
 ]
 VALID = {n for n, _ in MEMBERS}
 
-BASE_URL = os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-API_KEY = os.environ.get("DASHSCOPE_API_KEY", "")
 MODEL = "qwen3.7-max"
 
 # acceptable=None  -> we only require: valid JSON + every name in roster +
@@ -80,9 +81,10 @@ def parse(raw: str) -> dict:
     m = re.search(r"\{.*\}", raw or "", re.DOTALL)
     if not m:
         return {}
+    candidate = m.group()
     try:
-        return json.loads(m.group())
-    except Exception:
+        return json.loads(candidate)
+    except (ValueError, RecursionError):
         return {}
 
 
@@ -91,12 +93,18 @@ async def _one_call(user_msg: str) -> tuple[bool, str, str]:
     for attempt in range(2):  # 1 retry to absorb transient 403/timeout
         try:
             resp = await async_call_llm(
-                provider="alibaba", model=MODEL, base_url=BASE_URL, api_key=API_KEY,
+                provider="alibaba", model=MODEL,
+                base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+                api_key=os.environ.get("DASHSCOPE_API_KEY", ""),
                 messages=build_messages(user_msg), temperature=0.0, max_tokens=200, timeout=30,
                 extra_body={"response_format": {"type": "json_object"}},
             )
             return True, (resp.choices[0].message.content or ""), ""
         except Exception as exc:
+            logger.warning(
+                "first-hop probe LLM attempt failed (%s)", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
             last = f"{type(exc).__name__}: {exc}"
             await asyncio.sleep(0.8)
     return False, "", last
@@ -130,7 +138,7 @@ async def run_case(label: str, user_msg: str, acceptable) -> dict:
 
 
 async def main():
-    if not API_KEY:
+    if not os.environ.get("DASHSCOPE_API_KEY", ""):
         print("!! DASHSCOPE_API_KEY not set")
         return
     print(f"Model: {MODEL}\nMembers: {sorted(VALID)}\n")

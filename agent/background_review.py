@@ -791,6 +791,51 @@ def _action_lines(data: dict, detail: dict, verbose: bool) -> list[str]:
     return [t("display.review.label_updated", label=label)] if hit else []
 
 
+def _fresh_review_tool_results(review_messages: list[dict], prior_snapshot: list[dict]):
+    existing_tool_call_ids, existing_tool_contents = _prior_tool_keys(prior_snapshot)
+    all_tool_call_ids, call_details = _collect_review_call_details(review_messages)
+    for msg in _tool_messages(review_messages):
+        tcid = msg.get("tool_call_id")
+        if tcid:
+            if tcid in existing_tool_call_ids or (all_tool_call_ids and tcid not in call_details):
+                continue
+        elif isinstance(msg.get("content"), str) and msg["content"] in existing_tool_contents:
+            continue
+        try:
+            data = json.loads(msg.get("content", "{}"))
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(data, dict) and data.get("success"):
+            yield data, call_details.get(tcid) or {}
+
+
+def collect_background_review_diffs(
+    review_messages: list[dict], prior_snapshot: list[dict]
+) -> list[dict[str, str]]:
+    from tools import skill_ledger
+
+    diffs = []
+    for data, detail in _fresh_review_tool_results(review_messages, prior_snapshot):
+        if detail.get("tool") != "skill_manage":
+            continue
+        if isinstance(data.get("results"), list):
+            results = data["results"]
+        else:
+            results = [{**data, "action": detail.get("action"), "name": detail.get("name")}]
+        for result in results:
+            if not isinstance(result, dict) or result.get("action") != "patch" or result.get("success") is not True:
+                continue
+            entry_id = str(result.get("_ledger_id") or "")
+            skill = str(result.get("name") or "")
+            if not entry_id or not skill:
+                continue
+            with suppress(Exception):
+                diff = skill_ledger.entry_unified_diff(entry_id)
+                if diff:
+                    diffs.append({"kind": "skill_diff", "skill": skill, "entry_id": entry_id, "diff": diff})
+    return diffs
+
+
 def summarize_background_review_actions(
     review_messages: list[dict], prior_snapshot: list[dict], notification_mode: str = "on"
 ) -> list[str]:
@@ -806,25 +851,9 @@ def summarize_background_review_actions(
     if mode == "off":
         return []
     verbose = mode == "verbose"
-    existing_tool_call_ids, existing_tool_contents = _prior_tool_keys(prior_snapshot)
-    all_tool_call_ids, call_details = _collect_review_call_details(review_messages)
     actions: list[str] = []
-    for msg in _tool_messages(review_messages):
-        tcid = msg.get("tool_call_id")
-        if tcid:
-            if tcid in existing_tool_call_ids or (all_tool_call_ids and tcid not in call_details):
-                continue
-        elif isinstance(msg.get("content"), str) and msg["content"] in existing_tool_contents:
-            continue
-        try:
-            data = json.loads(msg.get("content", "{}"))
-        except (json.JSONDecodeError, TypeError):
-            continue
-        # Wrapper MCP servers may return a top-level list/scalar; only dict payloads carry
-        # ``success``/``_change``.
-        if not isinstance(data, dict) or not data.get("success"):
-            continue
-        actions.extend(_action_lines(data, call_details.get(tcid) or {}, verbose))
+    for data, detail in _fresh_review_tool_results(review_messages, prior_snapshot):
+        actions.extend(_action_lines(data, detail, verbose))
     return actions
 
 
@@ -931,7 +960,7 @@ _PROVIDER_PIN_ATTRS = (
 )
 
 
-def _same_model_parity_kwargs(agent: Any) -> dict[str, Any]:
+def _same_model_parity_kwargs(agent: Any, voice: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """AIAgent kwargs that keep a SAME-model fork's request bytes identical to the parent's. Only
     for the un-routed path: on a different model the cache is cold anyway, and the parent's
     reasoning-effort vocabulary may be invalid for the routed provider (OpenRouter forwards
@@ -939,7 +968,8 @@ def _same_model_parity_kwargs(agent: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         # Anthropic's cache key is namespaced by ``thinking`` presence; the gateway session context
         # is appended to the cached system prompt at API-call time (without it the prompt diverges).
-        "reasoning_config": getattr(agent, "reasoning_config", None),
+        # ``voice``: a same-runtime voice turn's effort (``review_reasoning``); the session's is restored by now.
+        "reasoning_config": copy.deepcopy(voice["reasoning_config"]) if voice else getattr(agent, "reasoning_config", None),
         "ephemeral_system_prompt": getattr(agent, "ephemeral_system_prompt", None),
         **{attr: val for attr in _PROVIDER_PIN_ATTRS if (val := getattr(agent, attr, None))},
     }
@@ -1021,7 +1051,7 @@ def _routed_reasoning_config(task_cfg: Optional[dict[str, Any]]) -> Optional[dic
 
 
 def _fork_init_kwargs(agent: Any, rt: dict[str, Any], routed: bool, max_iterations: int,
-                      task_cfg: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+                      task_cfg: Optional[dict[str, Any]] = None, voice: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """AIAgent constructor kwargs for the review fork. skip_memory=True: an external memory plugin
     scoped to the parent's session_id would leak the harness prompt into the user's real memory
     namespace; built-in MEMORY.md/USER.md state is re-bound by the caller. Toolsets match the
@@ -1041,7 +1071,7 @@ def _fork_init_kwargs(agent: Any, rt: dict[str, Any], routed: bool, max_iteratio
     if isinstance(rt.get("command"), str) and rt["command"]:
         kwargs.update(acp_command=rt["command"], acp_args=rt.get("args") or [])
     if not routed:
-        kwargs.update(_same_model_parity_kwargs(agent))
+        kwargs.update(_same_model_parity_kwargs(agent, voice))
     elif (routed_cfg := _routed_reasoning_config(task_cfg)) is not None:
         kwargs["reasoning_config"] = routed_cfg
     return kwargs
@@ -1085,7 +1115,13 @@ def build_cache_parity_fork(
     # (_routed_reasoning_config).
     if not _routed and write_origin == "background_review":
         _warn_ignored_reasoning_effort(agent, task_cfg)
-    review_agent = AIAgent(**_fork_init_kwargs(agent, _rt, _routed, max_iterations, task_cfg))
+    # Read once: the effort and the route verdicts that decide its wire form must come from one capture.
+    from agent.voice_turn_route import review_reasoning
+    voice = None if _routed else review_reasoning(agent)
+    review_agent: Any = AIAgent(**_fork_init_kwargs(agent, _rt, _routed, max_iterations, task_cfg, voice))
+    if voice:
+        from agent.route_verdicts import apply_route_verdicts
+        apply_route_verdicts(review_agent, copy.deepcopy(voice["verdicts"]))
     # A same-route fork shares the parent's warmed prefix; a routed fork's own prefix is never warmed.
     review_agent._skip_prompt_cache_warming = True
     if _routed and getattr(review_agent, "_cache_ttl", None) == "1h":
@@ -1127,6 +1163,10 @@ def build_cache_parity_fork(
     # routed fork build its own.
     if not _routed:
         review_agent._cached_system_prompt = agent._cached_system_prompt
+        review_agent._cached_system_prompt_static = getattr(agent, "_cached_system_prompt_static", None)
+        # A parent whose static rebuild already failed sends this prompt unsplit; keep the memo so
+        # the fork does not rebuild the tier and place a breakpoint the parent never sent.
+        review_agent._static_rebuild_failed_for = getattr(agent, "_static_rebuild_failed_for", None)
         review_agent.session_start = agent.session_start
         # Cache-scope parity (#109964): the fork shares the parent's physical session_id and
         # byte-identical prefix, but is _persist_disabled (declared scope fails closed) and
@@ -1159,7 +1199,7 @@ def build_cache_parity_fork(
 
 # Install a non-interactive approval callback on this worker thread so any dangerous-command guard the
 # review agent trips resolves to "deny" instead of falling back to input() -- which deadlocks against the
-# parent's prompt_toolkit TUI (#15216). Same pattern as _subagent_auto_deny in tools/delegate_tool.py.
+# parent's prompt_toolkit TUI (#15216). Same pattern as _subagent_auto_deny in agent/subagents/spawn.py.
 def _bg_review_auto_deny(command, description, **kwargs):
     """Non-interactive approval: dangerous-command guards resolve to "deny" instead of input(),
     which would deadlock against the parent's TUI."""
@@ -1214,7 +1254,7 @@ def _review_tool_whitelist(
 ) -> tuple[set, set]:
     """``(whitelist, configured_extra_tools)`` for the review fork — DISPATCH-side only, so the
     advertised ``tools[]`` stays byte-identical to the parent's (prompt-cache parity)."""
-    from model_tools import get_tool_definitions
+    from tools.schemas import get_tool_definitions
     # Gate the built-in memory tool on BOTH the profile's memory flags and the trigger that fired
     # (#105921): a skill-nudge review never gets the memory tool, so an unattended fork cannot
     # act on the memory tool's "consolidate now" hint and delete entries no one reviewed.
@@ -1233,7 +1273,7 @@ def _review_tool_whitelist(
     # self-improvement loop — the model never loaded SKILL.md the way the read-before-write guard requires,
     # so almost no patch landed. This is a DISPATCH-side change only: the advertised ``tools[]`` stays
     # byte-identical to the parent's, so prompt-cache parity is untouched. read_file registers the read with
-    # the read-before-write guard (tools/file_tools.py), so a read_file → skill_manage(patch) sequence now
+    # the read-before-write guard (tools/builtin/files/tool.py), so a read_file → skill_manage(patch) sequence now
     # succeeds. Write tools (write_file/patch/terminal) stay denied — autonomous maintenance must go through
     # skill_manage's validation, and the deny message below names that substitute so one denial redirects
     # the model instead of a storm.
@@ -1347,12 +1387,17 @@ def _run_review_fork(
     st.review_agent = None
 
 
-def _publish_review_summary(agent: Any, actions: list[str]) -> None:
+def _publish_review_summary(agent: Any, actions: list[str], diffs: Optional[list[dict]] = None) -> None:
     summary = " · ".join(dict.fromkeys(actions))
     agent._safe_print(t("display.review.summary_cli", summary=summary))
     if agent.background_review_callback:
         with suppress(Exception):
             agent.background_review_callback(t("display.review.summary_callback", summary=summary))
+    diff_callback = getattr(agent, "background_review_diff_callback", None)
+    if diff_callback:
+        for diff in diffs or []:
+            with suppress(Exception):
+                diff_callback(diff)
 
 
 def _run_review_in_thread(
@@ -1428,7 +1473,7 @@ def _run_review_in_thread(
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
         if actions:
-            _publish_review_summary(agent, actions)
+            _publish_review_summary(agent, actions, collect_background_review_diffs(st.review_messages, messages_snapshot))
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
         if st.review_usage:
@@ -1493,6 +1538,7 @@ __all__ = [
     "_MEMORY_REVIEW_PROMPT",
     "_SKILL_REVIEW_PROMPT",
     "build_memory_write_metadata",
+    "collect_background_review_diffs",
     "load_background_review_settings",
     "spawn_background_review_thread",
     "summarize_background_review_actions",

@@ -33,7 +33,7 @@ CHAT_ID = "cidiMmYctEK7q9+dBueZ3mPrjpPMIaHooAghJUDGKPKjsI="
 
 def make_source() -> SessionSource:
     return SessionSource(
-        platform=Platform.DINGTALK,
+        platform=Platform("dingtalk"),
         chat_id=CHAT_ID,
         chat_type="dm",
         user_id="$:LWCP_v1:$NoDPZEnaHdl5WfqKihxdt899LnbQ0x+0",

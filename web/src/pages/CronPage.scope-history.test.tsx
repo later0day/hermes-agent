@@ -32,7 +32,6 @@ vi.mock("@/lib/api", () => {
       calls.getCronJobRuns.push([String(id), String(profile)]);
       return { runs: [{ id: "cron_job-1_1", started_at: 1000, ended_at: 1094, end_reason: "cron_complete", model: "kimi-k3", tool_call_count: 2, input_tokens: 10, output_tokens: 5 }], limit: 20 };
     },
-    getProfiles: async () => ({ profiles: [{ name: "default" }, { name: "xcx" }, { name: "ops" }] }),
     getCronDeliveryTargets: async () => ({ targets: [] }),
     getSkills: async () => [],
     getToolsets: async () => [],
@@ -42,6 +41,11 @@ vi.mock("@/lib/api", () => {
   });
   return { api, setManagementProfile: vi.fn(), getManagementProfile: vi.fn(() => "") };
 });
+vi.mock("@/lib/api-profiles", () => ({
+  profilesApi: {
+    getProfiles: async () => ({ profiles: [{ name: "default" }, { name: "xcx" }, { name: "ops" }] }),
+  },
+}));
 vi.mock("@/plugins", () => ({ PluginSlot: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

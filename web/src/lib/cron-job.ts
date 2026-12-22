@@ -130,6 +130,7 @@ export interface CronLastResult {
 
 const CRON_LAST_RESULT_TONE: Record<string, CronLastResultTone> = {
   ok: "success",
+  degraded: "warning",
   delivery_failed: "warning",
   blocked_config: "warning",
   error: "destructive",
@@ -142,6 +143,9 @@ export function cronLastResult(
   if (!status) return null;
   const tone = CRON_LAST_RESULT_TONE[status] ?? "destructive";
   if (status === "ok") return { status, tone, detail: null };
+  if (status === "degraded") {
+    return { status, tone, detail: "Iteration limit reached; fallback response delivered." };
+  }
   const detail =
     status === "delivery_failed"
       ? asString(job.last_delivery_error).trim() || asString(job.last_error).trim()

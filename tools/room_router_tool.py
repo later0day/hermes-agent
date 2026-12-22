@@ -42,6 +42,8 @@ import json
 import logging
 from typing import Any
 
+from agent import interrupt_compat, subagent_lifecycle
+
 logger = logging.getLogger(__name__)
 
 
@@ -122,12 +124,9 @@ def route_to_member(
     # break the routing decision itself — degraded behavior (extra
     # wrap-up iteration) is acceptable, silent decision loss is not.
     try:
-        from agent.subagent_lifecycle import get_active_subagent_parent
-        from agent.interrupt_compat import request_hard_interrupt
-
-        active_agent = get_active_subagent_parent()
+        active_agent = subagent_lifecycle.get_active_subagent_parent()
         if active_agent is not None:
-            interrupted = request_hard_interrupt(
+            interrupted = interrupt_compat.request_hard_interrupt(
                 active_agent,
                 f"route_to_member decided: {resolved_member!r}",
             )
@@ -149,10 +148,8 @@ def route_to_member(
             )
     except Exception as exc:
         logger.warning(
-            "route_to_member: hard-interrupt raised %s (%s); "
-            "returning routing decision anyway",
-            type(exc).__name__,
-            exc,
+            "route_to_member: hard interrupt failed (%s); returning routing decision",
+            type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
         )
 
     return json.dumps(

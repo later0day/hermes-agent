@@ -25,6 +25,24 @@ def _chinese_locale(monkeypatch):
     reset_language_cache()
 
 
+@pytest.fixture(autouse=True)
+def _dingtalk_platform():
+    # Expose DingTalk through the same dynamic registry path as the external plugin.
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    entry = PlatformEntry(
+        name="dingtalk", label="DingTalk", adapter_factory=lambda _config: None,
+        check_fn=lambda: True, source="plugin",
+    )
+    scope = platform_registry.current_scope_key()
+    previous = platform_registry.snapshot_registration("dingtalk", scope=scope)
+    platform_registry.register(entry, scope=scope)
+    try:
+        yield
+    finally:
+        platform_registry.restore_registration("dingtalk", (entry, None), previous, scope=scope)
+
+
 class _FakeSessionDB:
     def __init__(self, messages):
         self.messages = messages
@@ -39,7 +57,7 @@ class _FakeSessionDB:
 
 def _dingtalk_source():
     return SessionSource(
-        platform=Platform.DINGTALK,
+        platform=Platform("dingtalk"),
         chat_id="cid-test",
         chat_type="group",
         user_id="user-test",
@@ -109,7 +127,7 @@ async def test_gateway_resends_recent_image_via_native_adapter(tmp_path):
         },
     )()
     runner = GatewayRunner.__new__(GatewayRunner)
-    runner.adapters = {Platform.DINGTALK: adapter}
+    runner.adapters = {Platform("dingtalk"): adapter}
     runner._session_db = session_db
     runner._delivery_adapter_for = lambda _source: adapter
 
@@ -155,7 +173,7 @@ async def test_gateway_recent_image_resend_ignores_non_resend_text(tmp_path):
         {"send_image_file": AsyncMock()},
     )()
     runner = GatewayRunner.__new__(GatewayRunner)
-    runner.adapters = {Platform.DINGTALK: adapter}
+    runner.adapters = {Platform("dingtalk"): adapter}
     runner._session_db = session_db
     runner._delivery_adapter_for = lambda _source: adapter
 
@@ -209,7 +227,7 @@ async def test_gateway_recent_image_resend_reports_missing_history():
         {"send_image_file": AsyncMock()},
     )()
     runner = GatewayRunner.__new__(GatewayRunner)
-    runner.adapters = {Platform.DINGTALK: adapter}
+    runner.adapters = {Platform("dingtalk"): adapter}
     runner._session_db = session_db
     runner._delivery_adapter_for = lambda _source: adapter
 

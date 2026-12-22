@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useSearchParams } from "react-router";
-import { api, setManagementProfile } from "@/lib/api";
+import { setManagementProfile } from "@/lib/api";
+import { profilesApi } from "@/lib/api-profiles";
 import { ProfileContext } from "@/contexts/profile-context";
 import {
   dashboardInitialProfile,
@@ -90,7 +91,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const urlProfile = searchParams.get("profile");
 
-    Promise.all([api.getProfiles(), api.getActiveProfile()])
+    Promise.all([profilesApi.getProfiles(), profilesApi.getActiveProfile()])
       .then(([profilesRes, info]) => {
         if (cancelled) return;
 

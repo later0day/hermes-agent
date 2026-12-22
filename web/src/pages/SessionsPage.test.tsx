@@ -4,6 +4,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PageHeaderProvider } from "@/contexts/PageHeaderProvider";
+import { ProfileProvider } from "@/contexts/ProfileProvider";
+import { SystemActionsProvider } from "@/contexts/SystemActions";
+import { usePageHeader } from "@/contexts/usePageHeader";
+import { I18nProvider } from "@/i18n";
+
+// Static on purpose: a dynamic import inside a test charges the page's cold
+// module transform to that test's timeout, and a test that times out mid-import
+// resumes later and renders into the next test's DOM.
+import SessionsPage from "./SessionsPage";
+
 const apiMocks = vi.hoisted(() => ({
   getSessions: vi.fn(),
   getSessionMessages: vi.fn(),
@@ -28,6 +39,7 @@ vi.mock("@/lib/api", () => ({
   setManagementProfile: vi.fn(),
   getManagementProfile: vi.fn(() => ""),
 }));
+vi.mock("@/lib/api-profiles", () => ({ profilesApi: apiMocks }));
 vi.mock("@/components/PlatformsCard", () => ({ PlatformsCard: () => null }));
 // Passthrough so transcript assertions can see exactly what text the
 // Markdown path would put in the DOM (React escapes it, like production).
@@ -65,14 +77,6 @@ async function renderSessionsPage(rows: Record<string, unknown>[]) {
     limit,
     offset: 0,
   }));
-  const [{ default: SessionsPage }, { I18nProvider }, { SystemActionsProvider }, { ProfileProvider }, { PageHeaderProvider }] =
-    await Promise.all([
-      import("./SessionsPage"),
-      import("@/i18n"),
-      import("@/contexts/SystemActions"),
-      import("@/contexts/ProfileProvider"),
-      import("@/contexts/PageHeaderProvider"),
-    ]);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -263,15 +267,6 @@ describe("structured reasoning rendering (#59957)", () => {
 describe("SessionsPage header slots across navigation", () => {
   it("leaves the next page's header action in place", async () => {
     apiMocks.getSessions.mockResolvedValue({ sessions: [], total: 0, limit: 20, offset: 0 });
-    const [{ default: SessionsPage }, { I18nProvider }, { SystemActionsProvider }, { ProfileProvider }, { PageHeaderProvider }, { usePageHeader }] =
-      await Promise.all([
-        import("./SessionsPage"),
-        import("@/i18n"),
-        import("@/contexts/SystemActions"),
-        import("@/contexts/ProfileProvider"),
-        import("@/contexts/PageHeaderProvider"),
-        import("@/contexts/usePageHeader"),
-      ]);
     function NextPage() {
       const { setEnd } = usePageHeader();
       useLayoutEffect(() => {

@@ -40,8 +40,8 @@ import ssl
 import threading
 import urllib.request
 
-from tools.environments.base import BaseEnvironment, EnvironmentConnectionError
-from tools.environments.base_output import _ThreadedProcessHandle
+from terminal_backends.environment import BaseEnvironment, EnvironmentConnectionError
+from terminal_backends.environment_output import _ThreadedProcessHandle
 
 logger = logging.getLogger(__name__)
 

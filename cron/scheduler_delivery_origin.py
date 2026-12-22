@@ -5,9 +5,55 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
-from typing import Any
+from typing import Any, Optional
 
 logger = logging.getLogger("cron.scheduler")
+
+# Gateway platforms whose adapter declares ``supports_async_delivery = False`` (request/response
+# only, ``send()`` is a stub) — a cron report can never reach them, so they are never a
+# deliver=origin destination.
+_NON_PUSH_ORIGIN_PLATFORMS = frozenset({"api_server"})
+
+
+def _origin_thread_is(job: dict, thread_id) -> bool:
+    """Whether ``thread_id`` is the thread/topic recorded on the job's own origin."""
+    origin_thread = (_resolve_origin(job) or {}).get("thread_id")
+    return origin_thread is not None and str(origin_thread) == str(thread_id)
+
+
+def _resolve_origin(job: dict) -> Optional[dict]:
+    """Extract origin info from a job. Non-dict origins (provenance strings, hand-edited
+    jobs.json) are treated as missing — otherwise every fire crashed on ``origin.get``.
+
+    Without this guard, a job tagged with e.g. ``"combined-digest-replaces-x-and-y"`` crashed every fire
+    attempt with ``'str' object has no attribute 'get'`` — ``mark_job_run`` recorded the failure, but the
+    next tick re-loaded the same poisoned origin and crashed identically until the field was patched
+    manually (#18722).
+    """
+    origin = job.get("origin")
+    if isinstance(origin, dict) and origin.get("platform") and origin.get("chat_id"):
+        # Jobs stamped before non-push origins stopped being captured (#69304): the api_server
+        # adapter's send() is a stub, so honouring this origin fails every fire with
+        # last_status=ok. Treat it as missing so deliver=origin takes the home-channel fallback.
+        if str(origin["platform"]).lower() in _NON_PUSH_ORIGIN_PLATFORMS:
+            return None
+        return origin
+    return None
+
+
+def _target_matches_origin(origin: dict, platform_name: str, chat_id: str,
+                           thread_id: Optional[str]) -> bool:
+    """True when a delivery target is the job's own origin conversation. A pinned origin
+    thread_id must match — a target without it is a different lane. Mirror eligibility for
+    non-origin targets is decided by ``_target_mirror_eligible``."""
+    if (
+        not origin
+        or str(origin.get("platform", "")).lower() != str(platform_name).lower()
+        or str(origin.get("chat_id", "")) != str(chat_id)
+    ):
+        return False
+    origin_thread = origin.get("thread_id")
+    return origin_thread is None or str(origin_thread) == str(thread_id or "")
 
 
 def stamp_origin_discriminators(t: Any, route_metadata: dict, media_metadata: dict) -> None:
@@ -51,8 +97,6 @@ def _binding_session_webhook_status(extra: dict | None) -> tuple[str | None, str
 
 def _job_profile_candidates(job: dict) -> list[str]:
     """Return possible profile names for matching source-agent bindings."""
-    from cron.scheduler_delivery import _resolve_origin
-
     origin = _resolve_origin(job) or {}
     candidates: list[str] = []
     value = str(origin.get("profile_name") or "").strip()
@@ -69,8 +113,6 @@ def _resolve_dingtalk_origin_session_webhook_status(
     job: dict, chat_id: str,
 ) -> tuple[str | None, str | None]:
     """Resolve a DingTalk session webhook captured by ``/agent webhook``."""
-    from cron.scheduler_delivery import _resolve_origin
-
     origin = _resolve_origin(job) or {}
     if str(origin.get("platform") or "").lower() != "dingtalk":
         return None, None

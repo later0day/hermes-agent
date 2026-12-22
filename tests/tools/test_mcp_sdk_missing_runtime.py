@@ -7,17 +7,18 @@ import logging
 
 def test_reconcile_without_sdk_reports_nothing_added_and_warns_once(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    from tools import mcp_tool
-    from tools import mcp_tool_config as _config
-    from tools import mcp_tool_discovery as disc
+    from tools.mcp import connection as _conn
+    from tools.mcp import manager as disc
+    from tools.mcp import runtime
+    from tools.mcp import transport as _config
 
     monkeypatch.setattr(_config, "_load_mcp_config", lambda: {"isoecho": {"command": "python3", "args": ["s.py"]}})
-    monkeypatch.setattr(mcp_tool, "_MCP_AVAILABLE", False)
+    monkeypatch.setattr(_conn, "_MCP_AVAILABLE", False)
     monkeypatch.setattr(disc, "_sdk_missing_warned", False, raising=False)
 
-    with caplog.at_level(logging.WARNING, logger="tools.mcp_tool_discovery"):
-        first = disc.reconcile_mcp_servers_with_config()
-        second = disc.reconcile_mcp_servers_with_config()
+    with caplog.at_level(logging.WARNING, logger="tools.mcp.client"):
+        first = runtime.reconcile_mcp_servers_with_config()
+        second = runtime.reconcile_mcp_servers_with_config()
         assert disc.discover_mcp_tools() == []
 
     assert first["added"] == [] and second["added"] == []

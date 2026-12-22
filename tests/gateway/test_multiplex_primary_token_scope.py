@@ -22,6 +22,8 @@ import pytest
 
 from gateway.config import GatewayConfig, Platform, PlatformConfig
 
+_DINGTALK = Platform._add_pseudo_member("dingtalk")
+
 
 @pytest.fixture(autouse=True)
 def _reset_multiplex_flag():
@@ -390,12 +392,12 @@ class TestPrimaryHandlerFollowsBoundProfile:
 
         store = SourceAgentBindingStore(db_path=tmp_path / "bindings.sqlite")
         bound_source = SessionSource(
-            platform=Platform.DINGTALK, chat_id="qlogin-group",
+            platform=_DINGTALK, chat_id="qlogin-group",
             chat_type="group", user_id="u1",
         )
         store.set_binding(build_source_binding_key(bound_source), "xcx")
         unbound_source = SessionSource(
-            platform=Platform.DINGTALK, chat_id="other-group",
+            platform=_DINGTALK, chat_id="other-group",
             chat_type="group", user_id="u2",
         )
 
@@ -448,7 +450,7 @@ class TestPrimaryHandlerFollowsBoundProfile:
         handler = runner._primary_message_handler()
 
         source = SessionSource(
-            platform=Platform.DINGTALK, chat_id="whatever", chat_type="group",
+            platform=_DINGTALK, chat_id="whatever", chat_type="group",
             user_id="u1",
         )
         await handler(SimpleNamespace(source=source))

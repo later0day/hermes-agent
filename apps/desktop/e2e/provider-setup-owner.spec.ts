@@ -249,9 +249,9 @@ async function selectGateway(page: Page, id: string, label: string, profile: str
       : group.getByRole('button', { name: `${profile} · ${label}`, exact: true })
 
   await target.click()
-  await expect(page.getByRole('button', { name: /^Registered gateways: / })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: `Machines: ${label}`, exact: true })).toHaveAttribute(
     'aria-label',
-    `Registered gateways: ${label}`,
+    `Machines: ${label}`,
     { timeout: 90_000 }
   )
   await expect(group).toHaveAttribute('data-active', 'true')

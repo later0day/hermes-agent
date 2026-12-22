@@ -10,6 +10,7 @@ import { Select, SelectOption } from "@nous-research/ui/ui/components/select";
 import { Spinner } from "@nous-research/ui/ui/components/spinner";
 import { H2 } from "@nous-research/ui/ui/components/typography/h2";
 import { api } from "@/lib/api";
+import { profilesApi } from "@/lib/api-profiles";
 import type {
   CronJob,
   ModelOptionsResult,
@@ -682,7 +683,7 @@ export default function CronPage() {
   }, []);
 
   useEffect(() => {
-    api
+    profilesApi
       .getProfiles()
       .then((res) => setProfiles(res.profiles))
       .catch(() => setProfiles([]));

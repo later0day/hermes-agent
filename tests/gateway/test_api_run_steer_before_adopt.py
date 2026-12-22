@@ -46,6 +46,7 @@ async def test_run_steer_before_adoption_reaches_the_turns_agent_not_the_cached_
 
     # The previous turn's reusable agent is what the route resolves to before adoption.
     runner = SimpleNamespace(session_store=store, _draining=False, _handle_message=answer,
+                             _persist_active_agents=lambda: None,
                              _cached_agent_for=lambda route: stale, persistence=db)
     authority = await initialize_session_authority(runner, profile_id="default", instance_id="api-steer")
     adapter = _adapter(runner, db)

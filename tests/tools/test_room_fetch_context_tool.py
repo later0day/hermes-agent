@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 
 import pytest
@@ -12,6 +13,8 @@ from tools.room_fetch_context_tool import (
     room_fetch_context,
     _MAX_QUERY_HITS,
     _MAX_RANGE_ROWS,
+    _ROOM_CONTEXT,
+    _BoundToken,
 )
 
 
@@ -173,3 +176,66 @@ def test_registered_in_room_member_toolset():
     defs = registry.get_definitions({"room_fetch_context"})
     assert len(defs) == 1
     assert defs[0]["function"]["name"] == "room_fetch_context"
+
+
+def test_reset_rejects_wrong_context_without_consuming_token():
+    owner = contextvars.Context()
+    token = owner.run(bind_room_context, object(), "room", "member")
+    with pytest.raises(ValueError):
+        contextvars.Context().run(token.reset)
+    room_context = owner.run(_ROOM_CONTEXT.get)
+    assert room_context is not None
+    assert room_context.room_id == "room"
+    owner.run(token.reset)
+    assert owner.run(_ROOM_CONTEXT.get) is None
+
+
+def test_reset_rejects_reused_token():
+    scope = contextvars.Context()
+    token = scope.run(bind_room_context, object(), "room", "member")
+    scope.run(token.reset)
+    with pytest.raises(RuntimeError):
+        scope.run(token.reset)
+    assert scope.run(_ROOM_CONTEXT.get) is None
+
+
+def test_reset_rejects_foreign_variable_token():
+    scope = contextvars.Context()
+    other: contextvars.ContextVar[str | None] = contextvars.ContextVar("other", default=None)
+    token = scope.run(other.set, "foreign")
+    try:
+        with pytest.raises(ValueError):
+            scope.run(_BoundToken(token).reset)
+        assert scope.run(other.get) == "foreign"
+    finally:
+        scope.run(other.reset, token)
+
+
+def test_nested_room_context_restores_owner():
+    scope = contextvars.Context()
+    first = scope.run(bind_room_context, object(), "first", "a")
+    second = scope.run(bind_room_context, object(), "second", "b")
+    room_context = scope.run(_ROOM_CONTEXT.get)
+    assert room_context is not None
+    assert room_context.room_id == "second"
+    scope.run(second.reset)
+    room_context = scope.run(_ROOM_CONTEXT.get)
+    assert room_context is not None
+    assert room_context.room_id == "first"
+    scope.run(first.reset)
+    assert scope.run(_ROOM_CONTEXT.get) is None
+
+
+def test_fetch_store_callback_failure_remains_isolated():
+    class Store:
+        def list_messages(self, room_id):
+            raise RuntimeError("test-only store failure")
+
+    scope = contextvars.Context()
+    token = scope.run(bind_room_context, Store(), "room", "member")
+    try:
+        result = json.loads(scope.run(room_fetch_context, query="context"))
+        assert result["ok"] is False
+        assert "failed to read room history" in result["error"]
+    finally:
+        scope.run(token.reset)

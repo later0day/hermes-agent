@@ -17,7 +17,7 @@ Covers three layers of the fix:
 """
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -59,6 +59,7 @@ def _make_adapter():
         adapter.sent_responses.append(content)
 
     adapter._send_with_retry = _mock_send_retry
+    adapter._record_delivery_obligation = AsyncMock(return_value=None)
     return adapter
 
 
@@ -182,7 +183,8 @@ class TestStaleSessionLockSelfHeal:
         await done_task
         assert done_task.done()
 
-        adapter._active_sessions[sk] = asyncio.Event()
+        stale_guard = asyncio.Event()
+        adapter._active_sessions[sk] = stale_guard
         adapter._session_tasks[sk] = done_task
 
         assert adapter._session_task_is_stale(sk)
@@ -197,7 +199,10 @@ class TestStaleSessionLockSelfHeal:
         await adapter.handle_message(_make_event("hello"))
         replacement_task = adapter._session_tasks[sk]
         assert replacement_task is not done_task
+        assert adapter._active_sessions[sk] is not stale_guard
         await asyncio.wait_for(replacement_task, timeout=2)
+        assert sk not in adapter._active_sessions
+        assert sk not in adapter._session_tasks
 
         assert any("handled:text" in r for r in adapter.sent_responses), (
             "stale lock trapped a normal message — split-brain not healed"

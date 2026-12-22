@@ -264,6 +264,7 @@ class AgentRoomHeldStore:
                 (room_id, session_id, member, int(room_version), payload,
                  held_reason, STATUS_HELD, chat_id, extra_json, ts),
             )
+            assert cur.lastrowid is not None
             new_id = int(cur.lastrowid)
 
         logger.info(
@@ -364,5 +365,5 @@ class AgentRoomHeldStore:
         with self._lock:
             try:
                 self._conn.close()
-            except Exception:
+            except sqlite3.Error:
                 pass

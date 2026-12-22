@@ -70,6 +70,9 @@ async def test_profiles_burst_leaves_threadpool_status_responsive(monkeypatch):
             assert all(r.status_code == 200 for r in responses)
             expected = {"name": "example", "agent_id": "example", "binding_count": 0,
                         "binding_summary": summary}
-            assert all(r.json() == {"profiles": [expected]} for r in responses)
+            assert all(
+                r.json() == {"profiles": [expected], "unfinished_deletes": []}
+                for r in responses
+            )
     finally:
         limiter.total_tokens = previous

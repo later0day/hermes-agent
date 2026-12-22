@@ -205,7 +205,7 @@ ObserverRunner = Callable[
 # the deterministic @mention pass finds no explicit target.
 FirstHopRunner = Callable[
     [str, "AgentRoom"],  # message, room
-    Awaitable["FirstHopResult"],
+    Awaitable[FirstHopResult | list[str]],
 ]
 
 # Dispatches to a member profile's turn with the pre-processed message
@@ -477,7 +477,10 @@ class AgentRoomRouter:
         try:
             return int(self._room_version_provider(room_id) or 0)
         except Exception as exc:
-            logger.debug("room %s: room_version_provider failed: %s", room_id, exc)
+            logger.debug(
+                "agent room: room version provider failed (%s); using version 0", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+            )
             return 0
 
     def _hold_reply(
@@ -527,9 +530,8 @@ class AgentRoomRouter:
             return held.id
         except Exception as exc:
             logger.warning(
-                "room %s: failed to hold reply from member %s (%s); "
-                "falling back to legacy drop",
-                room_id, member, exc,
+                "agent room: failed to hold reply (%s); using legacy drop", type(exc).__name__,
+                exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
             )
             return None
 
@@ -668,8 +670,8 @@ class AgentRoomRouter:
                 )
             except Exception as exc:
                 logger.warning(
-                    "room %s: synthesis turn failed (%s); using raw concatenation",
-                    room_id, exc,
+                    "agent room: synthesis failed (%s); using concatenated replies", type(exc).__name__,
+                    exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
                 )
                 final_reply = self._concat_subtask_replies(orch_result)
         else:
@@ -725,7 +727,10 @@ class AgentRoomRouter:
         never call this.
         """
         room_id = room.room_id
-        observer_decision = await self._observer_runner(
+        observer_runner = self._observer_runner
+        if observer_runner is None:
+            raise RuntimeError("agent room observer_runner is not wired")
+        observer_decision = await observer_runner(
             room.observer_profile,
             observer_sid,
             source,
@@ -852,8 +857,8 @@ class AgentRoomRouter:
                         )
                     except Exception as exc:
                         logger.warning(
-                            "room %s: handoff hop %s->%s failed: %s",
-                            room.room_id, author, target, exc,
+                            "agent room: handoff dispatch failed (%s); skipping hop", type(exc).__name__,
+                            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
                         )
                         continue
                     hop_reply = hop_reply or ""
@@ -871,6 +876,135 @@ class AgentRoomRouter:
     # ------------------------------------------------------------------
     # §6.1 five-step flow
     # ------------------------------------------------------------------
+
+    def _prepare_member_input(
+        self, message: str, decision: RoutingDecision,
+    ) -> tuple[CrossMemberContext, str]:
+        # M3 projections replace §8's in-band summary, but keep it for M1.
+        cross_context = self._extract_cross_member_context(decision.reason)
+        member_input = self._apply_cross_member_prefix(message, cross_context)
+        # No-match escalation layers on top of, not instead of, the §8 prefix.
+        member_input = self._apply_no_match_prefix(member_input, decision)
+        return cross_context, member_input
+
+    async def _dispatch_concurrent_members(
+        self,
+        *,
+        source: Any,
+        history: list[dict],
+        room: AgentRoom,
+        decision: RoutingDecision,
+        member_input: str,
+        cross_context: CrossMemberContext,
+    ) -> dict[str, Any]:
+        """Fan out with whole-turn fences and per-member failure isolation."""
+        room_id = room.room_id
+        member_ids = decision.target_members
+        member_sids = {
+            m: self.member_session_id(room_id, m) for m in member_ids
+        }
+
+        # Pre-dispatch fence gate (§6.3 checkpoint B for each member).
+        # If ANY member session is fenced pre-dispatch, drop the
+        # entire concurrent turn — a mid-flight structural change
+        # invalidates all of it.
+        for m, sid in member_sids.items():
+            if self._store.is_fenced(room_id, sid):
+                logger.info(
+                    "room %s: member %s fenced pre-dispatch; dropping concurrent turn",
+                    room_id, m,
+                )
+                return {
+                    "fenced_at": "member_predispatch",
+                    "target_member": decision.target_member,
+                    "reason": decision.reason,
+                    "reused_last_route": decision.reused_last_route,
+                    "reply": None,
+                }
+
+        # Any single member exception becomes that member's string
+        # reply — one failure does not sink the others (M3-B4).
+        async def _run_one(m: str) -> tuple[str, str]:
+            sid = member_sids[m]
+            # Each member's scope note names the OTHER members routed
+            # this same message; inputs must not be byte-identical.
+            others = [x for x in member_ids if x != m]
+            scoped_input = self._apply_concurrent_scope_prefix(
+                member_input, m, others,
+            )
+            try:
+                r = await self._member_dispatcher(
+                    m, sid, source, history, scoped_input,
+                )
+                return (m, r or "")
+            except Exception as exc:
+                logger.warning(
+                    "agent room: concurrent member dispatch failed (%s); isolating failure",
+                    type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+                )
+                return (m, f"[error: {type(exc).__name__}: {exc}]")
+
+        # Snapshot the room version BEFORE running the concurrent turns.
+        _dispatch_version = self._current_room_version(room_id)
+        results = await asyncio.gather(*[_run_one(m) for m in member_ids])
+        replies: dict[str, str] = dict(results)
+
+        # Post-dispatch fence (§6.3 checkpoint C): hold each finished
+        # reply durably if any member's turn made the whole fan-out stale.
+        if any(
+            self._store.is_fenced(room_id, sid)
+            for sid in member_sids.values()
+        ):
+            held_ids: dict[str, Optional[int]] = {}
+            for m, sid in member_sids.items():
+                held_ids[m] = self._hold_reply(
+                    room_id=room_id,
+                    session_id=sid,
+                    member=m,
+                    payload=replies.get(m) or "",
+                    held_reason=HELD_REASON_FENCED,
+                    room_version=_dispatch_version,
+                    source=source,
+                )
+            logger.info(
+                "room %s: concurrent turn fenced post-dispatch; held %s",
+                room_id,
+                {m: hid for m, hid in held_ids.items() if hid is not None}
+                or "nothing (no held_store / empty replies)",
+            )
+            return {
+                "fenced_at": "member_postdispatch",
+                "target_member": decision.target_member,
+                "reason": decision.reason,
+                "reused_last_route": decision.reused_last_route,
+                "reply": None,
+                "held_ids": held_ids,
+            }
+
+        return {
+            "fenced_at": None,
+            "target_member": decision.target_member,
+            "reason": decision.reason,
+            "reused_last_route": decision.reused_last_route,
+            "is_no_match": decision.is_no_match,
+            "cross_member_summary_applied": cross_context.has_summary(),
+            "cross_member_previous": cross_context.previous_member,
+            "reply": None,          # per-member replies live in .replies
+            "replies": replies,     # M3 addition: per-member reply map
+            "concurrent": True,
+            "handoffs": [
+                hop
+                for m, r in replies.items()
+                for hop in await self._run_handoff_chain(
+                    source=source,
+                    room=room,
+                    history=history,
+                    from_member=m,
+                    reply_text=r or "",
+                    depth=0,
+                )
+            ],
+        }
 
     async def process_message(
         self,
@@ -969,9 +1103,16 @@ class AgentRoomRouter:
                         "reused_last_route": False,
                         "reply": None,
                     }
-                hop_members = getattr(hop_result, "members", hop_result)
-                hop_matched = getattr(hop_result, "matched", True)
-                hop_reason = getattr(hop_result, "reason", "") or ""
+                if isinstance(hop_result, FirstHopResult):
+                    hop_members = hop_result.members
+                    hop_matched = hop_result.matched
+                    hop_reason = hop_result.reason or ""
+                elif isinstance(hop_result, list):
+                    hop_members = hop_result
+                    hop_matched = True
+                    hop_reason = ""
+                else:
+                    raise TypeError("first_hop_runner must return FirstHopResult or list[str]")
                 cleaned = [m for m in (hop_members or []) if m in room.members]
                 is_no_match = not hop_matched or not cleaned
                 if not cleaned:
@@ -1068,136 +1209,18 @@ class AgentRoomRouter:
         _ = ack_handle  # kept for future re-enable if needed
 
         # ── Step 4.5: §8 Rule B cross-member summary injection ────────
-        # (M3: the projection layer replaces this in-band summary
-        # mechanism, but the parser still runs to preserve M1 behavior
-        # when projection isn't wired.)
-        cross_context = self._extract_cross_member_context(decision.reason)
-        member_input = self._apply_cross_member_prefix(message, cross_context)
-        # 2026-08-14 no-match escalation: layer the fallback-framing note
-        # on top of (not instead of) the §8 prefix — both are additive
-        # blockquote prefixes on the same underlying message.
-        member_input = self._apply_no_match_prefix(member_input, decision)
+        cross_context, member_input = self._prepare_member_input(message, decision)
 
         # ── Step 5: dispatch member turn(s) ───────────────────────────
         if decision.is_multi:
-            # M3.5 concurrent multi-member dispatch: fan out to all
-            # members in parallel via asyncio.gather. Fence check is
-            # per-member; a room-wide fence discards all replies.
-            member_ids = decision.target_members
-            member_sids = {
-                m: self.member_session_id(room_id, m) for m in member_ids
-            }
-
-            # Pre-dispatch fence gate (§6.3 checkpoint B for each member).
-            # If ANY member session is fenced pre-dispatch, drop the
-            # entire concurrent turn — a mid-flight structural change
-            # invalidates all of it.
-            for m, sid in member_sids.items():
-                if self._store.is_fenced(room_id, sid):
-                    logger.info(
-                        "room %s: member %s fenced pre-dispatch; dropping concurrent turn",
-                        room_id, m,
-                    )
-                    return {
-                        "fenced_at": "member_predispatch",
-                        "target_member": decision.target_member,
-                        "reason": decision.reason,
-                        "reused_last_route": decision.reused_last_route,
-                        "reply": None,
-                    }
-
-            # Fan out concurrently. Any single member exception is
-            # captured as a string reply for that member — one failure
-            # does not sink the others (M3-B4).
-            import asyncio as _asyncio
-
-            async def _run_one(m: str) -> tuple[str, str]:
-                sid = member_sids[m]
-                # 2026-08-17 fix: each concurrently-dispatched member gets
-                # its own scope note naming the OTHER members also routed
-                # this same message, instead of every member silently
-                # receiving byte-identical input — see
-                # _apply_concurrent_scope_prefix's docstring for the real
-                # traffic evidence this fixes.
-                others = [x for x in member_ids if x != m]
-                scoped_input = self._apply_concurrent_scope_prefix(
-                    member_input, m, others,
-                )
-                try:
-                    r = await self._member_dispatcher(
-                        m, sid, source, history, scoped_input,
-                    )
-                    return (m, r or "")
-                except Exception as exc:
-                    logger.warning(
-                        "room %s: member %s turn failed: %s", room_id, m, exc,
-                    )
-                    return (m, f"[error: {type(exc).__name__}: {exc}]")
-
-            # Raft AX 改造 1: snapshot the room version the fan-out
-            # reasoned against, before running the concurrent turns.
-            _dispatch_version = self._current_room_version(room_id)
-            results = await _asyncio.gather(*[_run_one(m) for m in member_ids])
-            replies: dict[str, str] = dict(results)
-
-            # Post-dispatch fence (§6.3 checkpoint C): if the room was
-            # fenced during any of the concurrent turns, the whole fan-out
-            # is stale. Raft AX 改造 1: HOLD each member's finished reply
-            # (durable, recoverable) instead of the historical silent drop.
-            if any(
-                self._store.is_fenced(room_id, sid)
-                for sid in member_sids.values()
-            ):
-                held_ids: dict[str, Optional[int]] = {}
-                for m, sid in member_sids.items():
-                    held_ids[m] = self._hold_reply(
-                        room_id=room_id,
-                        session_id=sid,
-                        member=m,
-                        payload=replies.get(m) or "",
-                        held_reason=HELD_REASON_FENCED,
-                        room_version=_dispatch_version,
-                        source=source,
-                    )
-                logger.info(
-                    "room %s: concurrent turn fenced post-dispatch; held %s",
-                    room_id,
-                    {m: hid for m, hid in held_ids.items() if hid is not None}
-                    or "nothing (no held_store / empty replies)",
-                )
-                return {
-                    "fenced_at": "member_postdispatch",
-                    "target_member": decision.target_member,
-                    "reason": decision.reason,
-                    "reused_last_route": decision.reused_last_route,
-                    "reply": None,
-                    "held_ids": held_ids,
-                }
-
-            return {
-                "fenced_at": None,
-                "target_member": decision.target_member,
-                "reason": decision.reason,
-                "reused_last_route": decision.reused_last_route,
-                "is_no_match": decision.is_no_match,
-                "cross_member_summary_applied": cross_context.has_summary(),
-                "cross_member_previous": cross_context.previous_member,
-                "reply": None,          # per-member replies live in .replies
-                "replies": replies,     # M3 addition: per-member reply map
-                "concurrent": True,
-                "handoffs": [
-                    hop
-                    for m, r in replies.items()
-                    for hop in await self._run_handoff_chain(
-                        source=source,
-                        room=room,
-                        history=history,
-                        from_member=m,
-                        reply_text=r or "",
-                        depth=0,
-                    )
-                ],
-            }
+            return await self._dispatch_concurrent_members(
+                source=source,
+                history=history,
+                room=room,
+                decision=decision,
+                member_input=member_input,
+                cross_context=cross_context,
+            )
 
         # ── Single-member dispatch (M1 legacy path, unchanged) ────────
         member_sid = self.member_session_id(room_id, decision.target_member)

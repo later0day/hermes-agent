@@ -23,19 +23,16 @@ sys.path.insert(0, "/opt/hermes-agent")
 
 from agent.auxiliary_client import async_call_llm
 
-BASE_URL = os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-API_KEY = os.environ.get("DASHSCOPE_API_KEY", "")
 MODEL = "qwen3.7-max"
 
 async def _call_with_retry(**kwargs):
-    last = None
-    for _ in range(3):
+    for attempt in range(3):
         try:
             return await async_call_llm(**kwargs)
-        except Exception as exc:
-            last = exc
+        except Exception:
             await asyncio.sleep(2)
-    raise last
+            if attempt == 2:
+                raise
 
 
 MEMBERS = [
@@ -74,7 +71,9 @@ async def run_A(msg: str) -> dict:
         {"role": "user", "content": f"【用户消息】{msg}"},
     ]
     resp = await _call_with_retry(
-        provider="alibaba", model=MODEL, base_url=BASE_URL, api_key=API_KEY, messages=messages,
+        provider="alibaba", model=MODEL,
+        base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        api_key=os.environ.get("DASHSCOPE_API_KEY", ""), messages=messages,
         temperature=0.0, max_tokens=128, timeout=30,
         extra_body={"response_format": {"type": "json_object"}},
     )
@@ -94,7 +93,9 @@ async def run_A(msg: str) -> dict:
         {"role": "user", "content": msg},
     ]
     reply_resp = await _call_with_retry(
-        provider="alibaba", model=MODEL, base_url=BASE_URL, api_key=API_KEY, messages=reply_messages,
+        provider="alibaba", model=MODEL,
+        base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        api_key=os.environ.get("DASHSCOPE_API_KEY", ""), messages=reply_messages,
         temperature=0.3, max_tokens=300, timeout=30,
     )
     return {
@@ -126,7 +127,9 @@ async def run_B(msg: str) -> dict:
         {"role": "user", "content": f"【用户消息】{msg}"},
     ]
     resp = await _call_with_retry(
-        provider="alibaba", model=MODEL, base_url=BASE_URL, api_key=API_KEY, messages=messages,
+        provider="alibaba", model=MODEL,
+        base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        api_key=os.environ.get("DASHSCOPE_API_KEY", ""), messages=messages,
         temperature=0.0, max_tokens=128, timeout=30,
         extra_body={"response_format": {"type": "json_object"}},
     )
@@ -143,7 +146,9 @@ async def run_B(msg: str) -> dict:
             {"role": "user", "content": msg},
         ]
         reply_resp = await _call_with_retry(
-            provider="alibaba", model=MODEL, base_url=BASE_URL, api_key=API_KEY, messages=reply_messages,
+            provider="alibaba", model=MODEL,
+            base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+            api_key=os.environ.get("DASHSCOPE_API_KEY", ""), messages=reply_messages,
             temperature=0.3, max_tokens=300, timeout=30,
         )
         return {
@@ -168,7 +173,9 @@ async def run_B(msg: str) -> dict:
         {"role": "user", "content": msg},
     ]
     coord_resp = await _call_with_retry(
-        provider="alibaba", model=MODEL, base_url=BASE_URL, api_key=API_KEY, messages=coordinator_messages,
+        provider="alibaba", model=MODEL,
+        base_url=os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        api_key=os.environ.get("DASHSCOPE_API_KEY", ""), messages=coordinator_messages,
         temperature=0.3, max_tokens=300, timeout=30,
     )
     return {

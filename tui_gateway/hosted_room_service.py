@@ -44,6 +44,7 @@ from persistence.gateway.hosted_rooms import (
     AuthorityConflictError, EventCursorConflictError, HostedPlacement, HostedTaskIdentity,
     InvalidTaskTransitionError, OwedRevokesFullError, PolicySnapshot, RoomConflictError, RoomStopPendingError,
     grant_digest)
+from persistence.core.identity import JsonValue
 from persistence_assembly import Persistence, store_location
 
 logger = logging.getLogger("gateway.run")
@@ -229,7 +230,7 @@ class HostedRoomService:
         self._approval_stop_lock: Any = None
         try:
             self._pending_actions: dict[tuple[str, str], dict[str, Any]] = (
-                hosted_room_actions.load_pending_actions(self.db_path))
+                hosted_room_actions.load_pending_actions(hosted_room_dag.require_db_path(self.db_path)))
         except Exception:
             logger.warning(
                 "hosted room pending actions could not be restored",
@@ -283,7 +284,7 @@ class HostedRoomService:
             pending_action=self._set_pending_action, task_progress=record_task_progress,
             retire_task_progress=forget_task_progress,
             remote_member=self._member_is_peer, confirm_deferred_stop=self._stop_deferred_peer,
-            maintain=self.retry_owed_revokes,
+            maintain=self._maintain,
             poll_interval_seconds=_HOSTED_ROOM_IDLE_FALLBACK_SECONDS,
             active_poll_interval_seconds=_HOSTED_ROOM_ACTIVE_POLL_SECONDS,
             turn_timeout_seconds=_hosted_room_turn_timeout_seconds())
@@ -351,7 +352,7 @@ class HostedRoomService:
                     self.reap_room_processes(room_id, profiles)
                     from gateway import room_mirror_db
 
-                    room_mirror_db.remove_subs_for_room(self.db_path, room_id=room_id)
+                    room_mirror_db.remove_subs_for_room(hosted_room_dag.require_db_path(self.db_path), room_id=room_id)
             except _ROOM_OPERATION_ERRORS as exc:  # one room's cleanup must not stall scheduling for the rest
                 logger.warning("room %s: background process cleanup failed: %s", room_id, exc)
         for room_id in current - set(self._served_rooms):
@@ -370,7 +371,7 @@ class HostedRoomService:
         A member's ``terminal(background=true)`` job is registered under its room session key and is not
         tied to any turn, so stopping the room's turns left dev servers / watchers running forever. Output
         is consumed so a completion notice cannot wake the dead room's session."""
-        from tools.process_registry import process_registry
+        from terminal_backends.process_registry import process_registry
 
         keys: dict[str, str] = {}
         for profile in profiles:
@@ -401,9 +402,9 @@ class HostedRoomService:
         (never starts one). Returns how many tagged processes were found running."""
         import subprocess
 
-        from tools.environments.docker import find_docker
-        from tools.process_registry import sandbox_owner_kill_command
-        from tools.terminal_scope import build_profile_terminal_scope
+        from terminal_backends.docker import find_docker
+        from terminal_backends.process_registry import sandbox_owner_kill_command
+        from terminal_backends.terminal_scope import build_profile_terminal_scope
 
         home = self.root if profile == "default" else self.root / "profiles" / profile
         if build_profile_terminal_scope(home).get("TERMINAL_ENV") != "docker" or not (docker := find_docker()):
@@ -431,7 +432,7 @@ class HostedRoomService:
         return gateway_id, epoch
 
     def _turn_lock(self, profile: str) -> contextlib.AbstractContextManager[Path]:
-        from tools.bot_relay import acquire_turn_lock
+        from bots.relay import acquire_turn_lock
         return acquire_turn_lock(self.root, profile)
 
     def start(self) -> None:
@@ -469,7 +470,7 @@ class HostedRoomService:
 
     def _relay_action_decisions_once(self) -> int:
         """Deliver exact durable decisions only in the process owning a session."""
-        decisions = hosted_room_actions.load_undelivered_decisions(self.db_path)
+        decisions = hosted_room_actions.load_undelivered_decisions(hosted_room_dag.require_db_path(self.db_path))
         if not decisions:
             return 0
         self._refresh_pending_actions()
@@ -495,7 +496,7 @@ class HostedRoomService:
                 # Never transfer a queued choice to a replacement action that
                 # happens to reuse its external request id.
                 hosted_room_actions.mark_decision_delivered(
-                    self.db_path,
+                    hosted_room_dag.require_db_path(self.db_path),
                     room_id=room_id,
                     member_id=member_id,
                     action_id=action_id,
@@ -523,7 +524,7 @@ class HostedRoomService:
                 logger.warning("Room action decision remains undelivered: %s", exc)
                 continue
             hosted_room_actions.mark_decision_delivered(
-                self.db_path,
+                hosted_room_dag.require_db_path(self.db_path),
                 room_id=room_id,
                 member_id=member_id,
                 action_id=action_id,
@@ -689,6 +690,12 @@ class HostedRoomService:
             return None
         return room
 
+    def _maintain(self) -> bool:
+        """The runtime's per-cycle maintenance: True while revokes may still be owed, so their retries
+        keep the base poll cadence on a profile whose last room just went."""
+        self.retry_owed_revokes()
+        return self._may_owe_revokes
+
     def retry_owed_revokes(self) -> int:
         """Pay one due owed grant revoke per worker cycle, with backoff timed from when the attempt
         ended; returns how many settled. Only the member gateway's answer that the grant is unknown
@@ -820,7 +827,7 @@ class HostedRoomService:
 
     def _refresh_pending_actions(self) -> None:
         """Refresh durable actions so a separate Dashboard sees gateway writes."""
-        restored = hosted_room_actions.load_pending_actions(self.db_path)
+        restored = hosted_room_actions.load_pending_actions(hosted_room_dag.require_db_path(self.db_path))
         with self._state_lock:
             self._pending_actions = restored
 
@@ -854,12 +861,12 @@ class HostedRoomService:
         self, room_id: str, member_id: str, action: Mapping[str, Any] | None) -> None:
         # Durable first (hosted_room_actions survives a gateway restart), then the in-memory mirror.
         if action is None:
-            hosted_room_actions.clear_pending_action(self.db_path, room_id=room_id, member_id=member_id)
+            hosted_room_actions.clear_pending_action(hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
             with self._policy_lock, self._state_lock:
                 self._pending_actions.pop((room_id, member_id), None)
             return
         normalized = {**action, "member_id": member_id, "created_at": float(action.get("created_at") or time.time())}
-        hosted_room_actions.set_pending_action(self.db_path, room_id=room_id, member_id=member_id, action=normalized)
+        hosted_room_actions.set_pending_action(hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id, action=normalized)
         with self._policy_lock, self._state_lock:
             self._pending_actions[(room_id, member_id)] = normalized
 
@@ -987,7 +994,20 @@ class HostedRoomService:
                     expected_latest_seq=cursor)
                 cursor = max(cursor, int(appended["seq"]))
             changed = True
+            if publication.record is not None:
+                cursor = self._append_tool_record(room_id, publication.record, cursor)
         return changed
+
+    def _append_tool_record(self, room_id: str, record: discussion.EventPlan, cursor: int) -> int:
+        """Append a settled reply's optional tool record after its settlement. The reply and settlement
+        already took exactly main's capacity; a record the room has no space for (or any other refusal)
+        is left out, never an error of the turn."""
+        try:
+            appended = hosted_rooms.append_event(self.store, placement=self.placement, **record.append_kwargs(room_id))
+        except Exception:
+            logger.debug("room %s: tool record %s not appended", room_id, record.event_id, exc_info=True)
+            return cursor
+        return max(cursor, int(appended["seq"]))
 
     def _append_room_status(
         self, room: Mapping[str, Any], decision: discussion.DiscussionDecision) -> None:
@@ -1199,58 +1219,64 @@ class HostedRoomService:
         self.runtime.wakeup()
         return room
 
-    def update_members(
-        self, *, room_id: str, event_id: str, members: Any
-    ) -> dict[str, Any]:
-        """Replace a locally-owned room's roster after full discussion validation.
+    def replace_members(self, *, room_id: str, event_id: str, expected_revision: int, members: Any,
+                        eligible_profiles=None, refused_profiles=None) -> dict[str, Any]:
+        from gateway.session_hosted_members import refuse_unseatable
+        from session_rules.hosted_rooms import _event_id
+        room_id = hosted_rooms._room_id(room_id)
+        event_id = f"members:{_event_id(event_id)}"
+        # Check the wrapped id too: the membership operation owns its event namespace.
+        _event_id(event_id)
+        expected_revision = hosted_rooms._non_negative(expected_revision, "expected_revision")
+        with self._policy_lock:
+            room = self._room(room_id)
+            gateway_id, epoch = _authority(room)
+            if gateway_id != hosted_rooms.local_authority_gateway_id():
+                raise AuthorityConflictError("This Group Chat is managed by another gateway.")
+            previous_edit = self.store.hosted_rooms.event_by_id(
+                placement=self.placement, room_id=room_id, event_id=event_id)
+            recorded_members = (previous_edit["payload"]["members"]
+                                if previous_edit is not None and previous_edit["kind"] == "room.members_changed" else [])
+            known_local_profiles = {member["profile"] for member in (*room["members"], *recorded_members)
+                                    if (member.get("target") or {}).get("kind") != "peer"}
+            # The authenticated caller's roster applies to new seats. Existing seats can be kept
+            # when their profile is offline. An exact replay can also name a since-retired Bot.
+            eligible = set(self.local_profiles() if eligible_profiles is None else eligible_profiles)
+            normalized = discussion.validate_roster(members, local_profiles=eligible | known_local_profiles)
+            roster = [{"member_id": m.member_id, "profile": m.profile, "handle": m.handle, "target": dict(m.target or {}),
+                       **({"display_name": m.display_name} if m.display_name else {}),
+                       **({"role": m.role} if m.role != discussion.WORKER_ROLE else {})} for m in normalized]
+            ready = False
+            if previous_edit is None:
+                old_ids = {member["member_id"] for member in room["members"]}
+                additions = [seat for m, seat in zip(normalized, roster)
+                             if (m.target or {}).get("kind") == "local" and m.member_id not in old_ids]
+                refuse_unseatable(additions, refused_profiles or {})
+                if any(member["profile"] not in eligible for member in additions):
+                    raise discussion.DiscussionValidationError("A new Bot must be eligible on this gateway.")
+                ready = not self._policy_snapshot(room).events and self._room_outcomes_published(room_id)
+            return self.store.hosted_rooms.replace_members(
+                placement=self.placement, room_id=room_id, event_id=event_id, members=roster,
+                expected_revision=expected_revision, expected_latest_seq=int(room["latest_seq"]),
+                authority_gateway_id=gateway_id, authority_epoch=epoch, ready=ready)
 
-        Authority-fenced (``_owned_authority``) then re-validated through the same
-        ``discussion.validate_roster`` gate ``create_room`` uses, so the 2-6
-        bound, local-profile requirement, and unique handles/targets all hold
-        for the *new* roster — not just the storage-layer shape check.
-        """
-        self._owned_authority(room_id)
-        normalized = discussion.validate_roster(
-            members,
-            local_profiles=self.local_profiles(),
-        )
-        room = hosted_rooms.change_members(
-            self.store,
-            placement=self.placement,
-            room_id=room_id,
-            event_id=event_id,
-            members=[
-                {
-                    "member_id": member.member_id,
-                    "profile": member.profile,
-                    "handle": member.handle,
-                    "target": dict(member.target or {}),
-                    **(
-                        {"display_name": member.display_name}
-                        if member.display_name
-                        else {}
-                    ),
-                    **(
-                        {"role": member.role}
-                        if member.role != discussion.WORKER_ROLE
-                        else {}
-                    ),
-                }
-                for member in normalized
-            ],
-        )
-        binding = next(
-            (
-                candidate
-                for candidate in self.bindings()
-                if candidate.room_id == room_id
-            ),
-            None,
-        )
+    def _room_outcomes_published(self, room_id: str) -> bool:
+        # A terminal task's reply may still be waiting to publish. Treat that interval as busy.
+        tasks = driver.list_tasks(self.store, placement=self.placement, room_id=room_id)
+        return all(task["status"] in {"settled", "failed", "cancelled"} and self.policy_checkpoint.publication_exists(
+            room_id=room_id, task_id=task["identity"].task_id, status=task["status"],
+            execution_generation=task["execution_generation"]) for task in tasks)
+
+    def update_members(self, *, room_id: str, event_id: str, members: Any) -> dict[str, Any]:
+        """Legacy slash-command entry point, routed through the same fenced roster replacement."""
+        room = self._room(room_id)
+        updated = self.replace_members(
+            room_id=room_id, event_id=event_id, expected_revision=int(room["revision"]), members=members)
+        binding = next((candidate for candidate in self.bindings() if candidate.room_id == room_id), None)
         if binding is not None:
             self.prepare_room(binding)
         self.runtime.wakeup()
-        return room
+        return updated
 
     def send(
         self, *, room_id: str, event_id: str, payload: Any, actor_id: str = "desktop", recipient: str | None = None,
@@ -1340,7 +1366,7 @@ class HostedRoomService:
                                    and (action.get("task_id"), action.get("execution_generation")) in stopped]
             for _room_id, member_id in stopped_actions:
                 hosted_room_actions.clear_pending_action(
-                    self.db_path, room_id=room_id, member_id=member_id)
+                    hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
             with self._state_lock:
                 for key in stopped_actions:
                     self._pending_actions.pop(key, None)
@@ -1483,11 +1509,11 @@ class HostedRoomService:
             live = _approvable_attempts(driver.list_tasks(self.store, placement=self.placement, room_id=room_id))
             with self._policy_lock, self._state_lock:
                 action = self._pending_actions.get(key)
-                if not requested_approval_id or not matches(action):
+                if action is None or not requested_approval_id or not matches(action):
                     raise RuntimeError("room approval is no longer pending")
                 if (member_id, task_id, execution_generation) not in live:
                     hosted_room_actions.clear_pending_action(
-                        self.db_path, room_id=room_id, member_id=member_id)
+                        hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
                     with self._state_lock:
                         self._pending_actions.pop(key, None)
                     raise RuntimeError("room approval is no longer pending")
@@ -1496,7 +1522,7 @@ class HostedRoomService:
             owns_session = getattr(self.rpc, "owns_session", None)
             if route is None and callable(owns_session) and not owns_session(str(action.get("session_id") or "")):
                 outcome = hosted_room_actions.request_action_decision(
-                    self.db_path, room_id=room_id, member_id=member_id,
+                    hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id,
                     action_id=str(action.get("action_id") or requested_approval_id),
                     decision={"choice": choice, "task_id": task_id, "execution_generation": execution_generation,
                               "request_id": requested_approval_id})
@@ -1507,7 +1533,7 @@ class HostedRoomService:
             with self._policy_lock:
                 if matches(self._pending_actions.get(key)):
                     hosted_room_actions.clear_pending_action(
-                        self.db_path, room_id=room_id, member_id=member_id)
+                        hosted_room_dag.require_db_path(self.db_path), room_id=room_id, member_id=member_id)
                     with self._state_lock:
                         self._pending_actions.pop(key, None)
         self.runtime.wakeup()
@@ -1734,7 +1760,7 @@ class HostedRoomService:
             if callable(owns_session) and not owns_session(session_id):
                 try:
                     outcome = hosted_room_actions.request_action_decision(
-                        self.db_path,
+                        hosted_room_dag.require_db_path(self.db_path),
                         room_id=room_id,
                         member_id=key[1],
                         action_id=action_id,
@@ -1782,28 +1808,19 @@ class HostedRoomService:
         return {"ok": True, "message": f"Action {decision}d"}
 
     def peer_grants(self, room_id: str) -> dict[str, Any]:
-        """Return peer route grants with status, catalog, and linkage info."""
+        """Return peer route grants with status and linkage info."""
         routes = self._route_statuses(room_id)
-        # Enrich with catalog info from stored links
-        enriched: list[dict[str, Any]] = []
+        enriched: list[dict[str, JsonValue]] = []
         with self._policy_lock:
             for r in routes:
-                entry = dict(r)
+                entry: dict[str, JsonValue] = dict(r)
                 key = (r["room_id"], r["member_id"])
                 route = self.peer_routes.get(key)
                 if route is not None:
-                    entry["target_profile"] = getattr(route, "target_profile", None)
-                    entry["target_install_id"] = getattr(route, "target_install_id", None)
-                    entry["capability_digest"] = getattr(route, "capability_digest", None)
-                    entry["execution_policy_digest"] = getattr(route, "execution_policy_digest", None)
-                    if hasattr(route, "catalog"):
-                        cat = getattr(route, "catalog", None)
-                        if cat is not None:
-                            entry["execution_policy"] = (
-                                cat.execution_policy.as_mapping()
-                                if hasattr(cat, "execution_policy")
-                                else None
-                            )
+                    entry["target_profile"] = route.target_profile
+                    entry["target_install_id"] = route.target_install_id
+                    entry["capability_digest"] = route.capability_digest
+                    entry["execution_policy_digest"] = route.execution_policy_digest
                 enriched.append(entry)
         return {"room_id": room_id, "peer_grants": enriched}
 

@@ -39,6 +39,7 @@ async def headless(tmp_path, monkeypatch, api_store):
     store = SessionStore(tmp_path / 'sessions', GatewayConfig())
     runner = SimpleNamespace(session_store=store, _session_db=store.persistence, adapters={}, _draining=False,
                              _evict_cached_agent=lambda route: None, _cached_agent_for=lambda route: None,
+                             _persist_active_agents=lambda: None,
                              persistence=api_store(store.persistence))
     # The gateway owns its home's session authority; no Desktop/CLI ever made a "Bot Chat".
     authority = await initialize_session_authority(runner, profile_id=str(tmp_path), instance_id='fixture')
@@ -316,7 +317,7 @@ async def test_local_delivery_into_the_peer_minted_bot_chat_keeps_its_transient_
     from gateway.session_authorities import served_profile_name
     from gateway.session_bot import deliver
     from tests.waiting import async_wait_until
-    from tools.bot_live_delivery import read_delivery_result
+    from bots.live_delivery import read_delivery_result
     session_id = await _peer_minted(headless)
     texts = []
 
@@ -354,7 +355,7 @@ async def test_a_receipt_without_recorded_operator_access_retries_as_before(head
     from gateway.session_authorities import served_profile_name
     from gateway.session_bot import deliver
     from tests.waiting import async_wait_until
-    from tools.bot_live_delivery import read_delivery_result
+    from bots.live_delivery import read_delivery_result
     await _peer_minted(headless)
     texts = []
 

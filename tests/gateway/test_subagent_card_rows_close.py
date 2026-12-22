@@ -14,7 +14,7 @@ import pytest
 from gateway.turn_status_card import (
     _SUBAGENT_TOOL_EVENTS, TurnStatusCardConfig, TurnStatusCardCoordinator,
 )
-from tools.delegate_tool import _build_child_progress_callback
+from agent.subagents.spawn import _build_child_progress_callback
 
 
 class _Adapter:

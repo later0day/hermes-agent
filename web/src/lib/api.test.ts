@@ -9,6 +9,7 @@ import {
   getManagementProfile,
   setManagementProfile,
 } from "./api";
+import { profilesApi } from "./api-profiles";
 
 const reloadMocks = vi.hoisted(() => ({
   attemptDashboardTokenReloadOnce: vi.fn(() => false),
@@ -93,6 +94,30 @@ describe("fetchJSON", () => {
     await expect(fetchJSON("/api/status")).resolves.toEqual({ ok: true });
 
     expect(reloadMocks.clearDashboardTokenReloadAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the reload latch when the page carries no session token", async () => {
+    // The gateway's own listener withholds the session token from the page: no
+    // token exists, protected /api calls 401, and a reload cannot mint one. A
+    // 2xx (e.g. /api/status) must not re-arm the one-shot reload there, or the
+    // two interleave into an endless reload loop.
+    Object.defineProperty(window, "__HERMES_SESSION_TOKEN__", {
+      configurable: true,
+      value: "",
+      writable: true,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        json: async () => ({ ok: true }),
+        ok: true,
+        status: 200,
+      })),
+    );
+
+    await expect(fetchJSON("/api/status")).resolves.toEqual({ ok: true });
+
+    expect(reloadMocks.clearDashboardTokenReloadAttempt).not.toHaveBeenCalled();
   });
 });
 
@@ -259,6 +284,49 @@ describe("plugin SDK calls follow the selected profile (PLG-3)", () => {
   });
 });
 
+describe("profile API transport", () => {
+  const name = "team / 中文";
+  const profilePath = `/api/profiles/${encodeURIComponent(name)}`;
+  const createBody = {
+    name, clone_from: "default", clone_all: true, no_skills: false,
+    description: "notes", provider: "openai", model: "test-model",
+    mcp_servers: [{ name: "service", url: "https://example.com/mcp" }],
+    keep_skills: ["local"], hub_skills: ["hub/item"],
+  };
+
+  it.each([
+    ["list", () => profilesApi.getProfiles(), "/api/profiles", undefined, undefined],
+    ["active", () => profilesApi.getActiveProfile(), "/api/profiles/active", undefined, undefined],
+    ["activate", () => profilesApi.setActiveProfile(name), "/api/profiles/active", "POST", { name }],
+    ["create", () => profilesApi.createProfile(createBody), "/api/profiles", "POST", createBody],
+    ["description", () => profilesApi.updateProfileDescription(name, "new notes"), `${profilePath}/description`, "PUT", { description: "new notes" }],
+    ["describe default", () => profilesApi.describeProfileAuto(name), `${profilePath}/describe-auto`, "POST", { overwrite: true }],
+    ["describe preserve", () => profilesApi.describeProfileAuto(name, false), `${profilePath}/describe-auto`, "POST", { overwrite: false }],
+    ["model", () => profilesApi.setProfileModel(name, "openai", "test-model"), `${profilePath}/model`, "PUT", { provider: "openai", model: "test-model" }],
+    ["rename", () => profilesApi.renameProfile(name, "renamed"), profilePath, "PATCH", { new_name: "renamed" }],
+    ["delete", () => profilesApi.deleteProfile(name), profilePath, "DELETE", undefined],
+    ["setup", () => profilesApi.getProfileSetupCommand(name), `${profilePath}/setup-command`, undefined, undefined],
+    ["read soul", () => profilesApi.getProfileSoul(name), `${profilePath}/soul`, undefined, undefined],
+    ["write soul", () => profilesApi.updateProfileSoul(name, "# Persona"), `${profilePath}/soul`, "PUT", { content: "# Persona" }],
+  ] as const)("preserves %s URL, body and authentication", async (_label, request, path, method, body) => {
+    setManagementProfile("another-profile");
+    const response = { ok: true, content: "unchanged" };
+    const fetchMock = jsonFetchMock(response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await request()).toEqual(response);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(path);
+    expect(init).toEqual(expect.objectContaining({ credentials: "include", mode: "same-origin" }));
+    expect(init?.method).toBe(method);
+    expect(init?.body).toBe(body === undefined ? undefined : JSON.stringify(body));
+    const headers = init?.headers as Headers;
+    expect(headers.get(SESSION_HEADER)).toBe("stale-token");
+    expect(headers.get("Content-Type")).toBe(body === undefined ? null : "application/json");
+  });
+});
+
 describe("api OAuth helpers", () => {
   it("starts OAuth login in gated mode without requiring an injected session token", async () => {
     vi.stubGlobal("window", { __HERMES_AUTH_REQUIRED__: true });
@@ -394,7 +462,7 @@ describe("session token stays on the dashboard origin", () => {
       "/api/plugins/demo/data",
     ]);
     for (const [, init] of fetchMock.mock.calls) {
-      expect((init?.headers as Headers).get(SESSION_HEADER)).toBe("live-token");
+      expect((init?.headers as Headers | undefined)?.get(SESSION_HEADER)).toBe("live-token");
       expect(init?.credentials).toBe("include");
       // Pinned after the caller's init: the browser then refuses cross-origin
       // redirects and off-origin <base href> resolution the URL check can't see.

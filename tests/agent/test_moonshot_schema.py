@@ -182,6 +182,43 @@ class TestAnyOfParentType:
         assert db_type["enum"] == ["mysql", "postgresql"]  # "" stripped by enum cleanup
 
 
+class TestAnyOfArrayItems:
+    def test_branch_array_inherits_parent_items(self):
+        params = {
+            "type": "object",
+            "properties": {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "status": {"type": "string"},
+            },
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {"ids": {"type": "array", "minItems": 1}},
+                    "required": ["ids"],
+                },
+                {
+                    "type": "object",
+                    "properties": {"status": {"type": "string"}},
+                    "required": ["status"],
+                },
+            ],
+        }
+
+        out = sanitize_moonshot_tool_parameters(params)
+
+        ids = out["anyOf"][0]["properties"]["ids"]
+        assert ids["items"] == {"type": "integer"}
+        assert ids["minItems"] == 1
+        assert "items" not in params["anyOf"][0]["properties"]["ids"]
+
+        from jsonschema.validators import Draft202012Validator
+        valid = Draft202012Validator(out).is_valid
+        assert valid({"ids": [1]})
+        assert valid({"status": "pending"})
+        assert not valid({"ids": []})
+        assert not valid({"ids": ["1"]})
+
+
 class TestTopLevelGuarantees:
     """The returned top-level schema is always a well-formed object."""
 
@@ -231,6 +268,31 @@ class TestRequiredArray:
         }
         out = sanitize_moonshot_tool_parameters(params)
         assert out["properties"]["filter"]["required"] == []
+        assert out["required"] == []
+
+    def test_free_form_object_without_properties_does_not_gain_required(self):
+        params = {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "arguments": {"type": "object", "description": "Free-form arguments"},
+                        },
+                        "required": ["name", "arguments"],
+                    },
+                },
+            },
+        }
+
+        out = sanitize_moonshot_tool_parameters(params)
+
+        item = out["properties"]["calls"]["items"]
+        assert "required" not in item["properties"]["arguments"]
+        assert item["required"] == ["name", "arguments"]
         assert out["required"] == []
 
     def test_coerced_top_level_gets_required(self):

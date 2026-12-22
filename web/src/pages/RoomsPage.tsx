@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type ProfileInfo } from "@/lib/api";
+import type { ProfileInfo } from "@/lib/api";
+import { profilesApi } from "@/lib/api-profiles";
 import { roomsApi, type PendingAction, type RoomCreateRequest } from "@/lib/api-rooms";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
 import { Toast } from "@nous-research/ui/ui/components/toast";
@@ -17,7 +18,7 @@ export default function RoomsPage() {
   const [actionCenterAction, setActionCenterAction] = useState<PendingAction | null>(null);
   const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
   const [teamBusy, setTeamBusy] = useState(false);
-  useEffect(() => { void api.getProfiles().then((result) => setProfiles(result.profiles)).catch((error) => showToast(roomErrorMessage(error, s.serviceUnavailable), "error")); }, [showToast, s]);
+  useEffect(() => { void profilesApi.getProfiles().then((result) => setProfiles(result.profiles)).catch((error) => showToast(roomErrorMessage(error, s.serviceUnavailable), "error")); }, [showToast, s]);
   const state = useRoomsWorkspace({
     requireSuccess: (response) => requireRoomActionSuccess(response, s.actionFailed),
     onError: (error) => showToast(roomErrorMessage(error, s.serviceUnavailable), "error"),

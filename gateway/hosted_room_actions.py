@@ -47,7 +47,7 @@ class ActionDecisionConflictError(ValueError):
 
 
 def _connect(db_path: Path | str) -> sqlite3.Connection:
-    from hermes_state import apply_wal_with_fallback
+    from sqlite_support import apply_wal_with_fallback
 
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)

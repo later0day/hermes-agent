@@ -13,7 +13,7 @@ away — had two coupled failure modes:
    ``remaining = (deadline + (now - window_started)) - now = deadline - window_started``.
 
 The fix moves deadline exclusion to the source of the human wait
-(``tools.approval_human_wait.human_wait_window`` around the CLI prompt and the gateway
+(``approval.human_wait.human_wait_window`` around the CLI prompt and the gateway
 approval poll loop) and bounds the serialization lock acquire. A wedged
 plugin now contributes nothing to the exclusion, so the batch times out
 normally; a genuine approval wait is still excluded in full.
@@ -25,9 +25,9 @@ import time
 import pytest
 
 from agent.tool_executor import _ConcurrentToolAuthorizationGate
-from tools import approval as approval_mod
-from tools import approval_context
-from tools import approval_human_wait
+from approval import gate as approval_mod
+from approval import context as approval_context
+from approval import human_wait as approval_human_wait
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +46,26 @@ def _make_gate(**kwargs) -> _ConcurrentToolAuthorizationGate:
     # Pin the session key so contextvar/env noise from other tests can't
     # change which wait state the gate reads.
     return _ConcurrentToolAuthorizationGate(session_key=SESSION, **kwargs)
+
+
+def test_gate_uses_injected_timeout_and_session_wait_reader():
+    observed_sessions = []
+    waits = iter((7.0, 9.5, 6.0))
+
+    def read_wait(session_key):
+        observed_sessions.append(session_key)
+        return next(waits)
+
+    gate = _make_gate(lock_timeout=0.0, human_wait_reader=read_wait)
+    assert gate.excluded_seconds() == 2.5
+    assert gate.excluded_seconds() == 0.0
+    assert observed_sessions == [SESSION, SESSION, SESSION]
+    assert gate.run(lambda: "serialized") == "serialized"
+    assert gate._serialization_lock.acquire(blocking=False)
+    try:
+        assert gate.run(lambda: "unserialized") == "unserialized"
+    finally:
+        gate._serialization_lock.release()
 
 
 class TestHumanWaitTracker:

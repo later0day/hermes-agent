@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from gateway import hosted_rooms
+from persistence.gateway.hosted_rooms import HostedPlacement
 
 # The only room event kind a read-only mirror ever forwards. message.user is the
 # room's inbound side (a human or the desktop), so never mirroring it makes the
@@ -84,7 +85,7 @@ def _ensure_inbound_column(conn: sqlite3.Connection) -> None:
 
 
 def _connect(db_path: Path | str) -> sqlite3.Connection:
-    from hermes_state import apply_wal_with_fallback
+    from sqlite_support import apply_wal_with_fallback
 
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -313,7 +314,7 @@ def claim_unseen_room_events(
     db_path: Path | str,
     *,
     store,
-    placement: str,
+    placement: HostedPlacement,
     room_id: str,
     platform: str,
     chat_id: str,

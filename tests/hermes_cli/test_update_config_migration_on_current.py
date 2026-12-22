@@ -8,7 +8,7 @@ from hermes_cli import config, update_cmd
 
 @pytest.mark.parametrize('case,expected', [
     ('format', [(False, True)]), ('warnings', [(False, True)]),
-    ('migration-error', [(False, True)]), ('current', [(False, True)]), ('ahead', []), ('read-error', []),
+    ('migration-error', [(False, True)]), ('current', []), ('ahead', []), ('read-error', []),
     ('yes', [(False, False)]), ('tty-yes', [(True, False)]), ('tty-decline', []),
     ('noninteractive', [(False, False)]), ('gateway', [(False, False)]), ('eof', []), ('unicode', []),
 ])

@@ -18,6 +18,23 @@ from gateway.turn_status_card import (
 
 
 @pytest.fixture(autouse=True)
+def _dingtalk_platform():
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    entry = PlatformEntry(
+        name="dingtalk", label="DingTalk", adapter_factory=lambda _config: None,
+        check_fn=lambda: True, source="plugin",
+    )
+    scope = platform_registry.current_scope_key()
+    previous = platform_registry.snapshot_registration("dingtalk", scope=scope)
+    platform_registry.register(entry, scope=scope)
+    try:
+        yield
+    finally:
+        platform_registry.restore_registration("dingtalk", (entry, None), previous, scope=scope)
+
+
+@pytest.fixture(autouse=True)
 def _chinese_ui(monkeypatch):
     """These assertions read the card in Chinese; the language contract itself is pinned in
     test_turn_status_card_language.py."""
@@ -782,7 +799,7 @@ class TurnStatusCaptureAdapter(BasePlatformAdapter):
     SUPPORTS_TURN_STATUS_CARD = True
 
     def __init__(self):
-        super().__init__(PlatformConfig(enabled=True, token="***"), Platform.DINGTALK)
+        super().__init__(PlatformConfig(enabled=True, token="***"), Platform("dingtalk"))
         self.sent = []
         self.edits = []
 
@@ -984,7 +1001,7 @@ async def test_run_agent_uses_turn_status_card_instead_of_progress_bubbles(monke
     runner = make_gateway_runner(adapter)
     install_gateway_fakes(monkeypatch, tmp_path)
 
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="chat-1")
+    source = SessionSource(platform=Platform("dingtalk"), chat_id="chat-1")
     runner._session_state("agent:main:dingtalk:dm:chat-1").conversation.status_card_verbose = True
     result = await runner._run_agent(
         message="run tests",
@@ -1017,7 +1034,7 @@ async def test_run_agent_maps_subagent_tools_into_turn_status_card(monkeypatch, 
     runner = make_gateway_runner(adapter)
     install_gateway_fakes(monkeypatch, tmp_path, agent_cls=SubagentTurnStatusAgent)
 
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="chat-1")
+    source = SessionSource(platform=Platform("dingtalk"), chat_id="chat-1")
     runner._session_state("agent:main:dingtalk:dm:chat-1").conversation.status_card_verbose = True
     result = await runner._run_agent(
         message="research IP sites",
@@ -1052,7 +1069,7 @@ async def test_interim_messages_use_turn_status_card_when_tool_progress_env_is_o
         dingtalk_display={"streaming": False},
     )
 
-    source = SessionSource(platform=Platform.DINGTALK, chat_id="chat-1")
+    source = SessionSource(platform=Platform("dingtalk"), chat_id="chat-1")
     result = await runner._run_agent(
         message="check logs",
         context_prompt="",
@@ -1072,3 +1089,18 @@ async def test_interim_messages_use_turn_status_card_when_tool_progress_env_is_o
     # No tools, just commentary — final summary has no tool count.
     assert "答案见下方" in final_edit["content"]
     assert "Answer ready." not in final_edit["content"]
+
+
+def test_dingtalk_dynamic_platform_enables_continuous_segments_for_custom_profiles():
+    from gateway.run_turn import GatewayTurnMixin
+
+    turn = object.__new__(GatewayTurnMixin)
+    source = SimpleNamespace(
+        platform=SimpleNamespace(value="dingtalk"), chat_type="dm", profile="xcx",
+    )
+    scfg = SimpleNamespace(
+        cursor="...", edit_interval=0.1, buffer_threshold=1, transport="edit",
+        fresh_final_after_seconds=0.0,
+    )
+    config, _ = turn._build_stream_consumer_config(source, scfg, SimpleNamespace(), on_missing_cursor="fallback")
+    assert config.continuous_segments is True

@@ -33,6 +33,7 @@ import {
   type ProfileBindingSummary,
 } from "@/lib/api-profile-bindings";
 import { ProfileBindingEditor } from "@/components/ProfileBindingEditor";
+import { profilesApi, type UnfinishedProfileDelete } from "@/lib/api-profiles";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { useToast } from "@nous-research/ui/hooks/use-toast";
@@ -55,6 +56,7 @@ import { usePageHeader } from "@/contexts/usePageHeader";
 import { cn, themedBody } from "@/lib/utils";
 import { errorMessage } from "@/lib/api-error";
 import { ProfileCreationReceipt, type CreationReceipt } from "./ProfileCreationReceipt";
+import { ActiveProfileBanner, UnfinishedDeletesNotice } from "./ProfilesNotices";
 
 
 /** Braille unicode spinner (`unicode-animations`); static first frame when reduced motion is preferred. */
@@ -451,6 +453,7 @@ export default function ProfilesPage() {
   const [bindings, setBindings] = useState<
     Record<string, ProfileBindingSummary>
   >({});
+  const [unfinishedDeletes, setUnfinishedDeletes] = useState<UnfinishedProfileDelete[]>();
   const [activeInfo, setActiveInfo] = useState<ActiveProfileInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const { toast, showToast, creationReceipt, setCreationReceipt } = useCreationFeedback();
@@ -546,9 +549,10 @@ export default function ProfilesPage() {
   }, [modelChoices]);
 
   const load = useCallback(() => {
-    Promise.all([api.getProfiles(), api.getActiveProfile().catch(() => null)])
+    Promise.all([profilesApi.getProfiles(), profilesApi.getActiveProfile().catch(() => null)])
       .then(([res, active]) => {
         setProfiles(res.profiles);
+        setUnfinishedDeletes(res.unfinished_deletes);
         setActiveInfo(active);
       })
       .catch((e) => showToast(`${t.status.error}: ${errorMessage(e)}`, "error"))
@@ -601,7 +605,7 @@ export default function ProfilesPage() {
             (c) => `${c.provider}\u0000${c.model}` === modelChoice,
           )
         : undefined;
-      const res = await api.createProfile({
+      const res = await profilesApi.createProfile({
         name,
         clone_from: cloneFrom,
         clone_all: cloning && cloneAll,
@@ -648,7 +652,7 @@ export default function ProfilesPage() {
       return;
     }
     try {
-      await api.renameProfile(renamingFrom, target);
+      await profilesApi.renameProfile(renamingFrom, target);
       showToast(`${t.profiles.renamed}: ${renamingFrom} → ${target}`, "success");
       setRenamingFrom(null);
       setRenameTo("");
@@ -663,7 +667,7 @@ export default function ProfilesPage() {
     try {
       // The backend normalizes/validates the name; trust the canonical
       // value it returns rather than the raw input.
-      const { active } = await api.setActiveProfile(name);
+      const { active } = await profilesApi.setActiveProfile(name);
       setProfile(active);
       showToast(
         `${L.activeSet}: ${active} — ${L.activeSetHint.replace("{name}", active)}`,
@@ -702,7 +706,7 @@ export default function ProfilesPage() {
       setSoulText("");
       activeSoulRequest.current = name;
       try {
-        const soul = await api.getProfileSoul(name);
+        const soul = await profilesApi.getProfileSoul(name);
         if (activeSoulRequest.current === name) {
           setSoulText(soul.content);
         }
@@ -718,7 +722,7 @@ export default function ProfilesPage() {
   const handleSaveSoul = async (name: string) => {
     setSoulSaving(true);
     try {
-      await api.updateProfileSoul(name, soulText);
+      await profilesApi.updateProfileSoul(name, soulText);
       showToast(`${t.profiles.soulSaved}: ${name}`, "success");
       activeSoulRequest.current = null;
       setEditingSoulFor(null);
@@ -749,7 +753,7 @@ export default function ProfilesPage() {
     setDescSaving(true);
     activeDescRequest.current = name;
     try {
-      const res = await api.updateProfileDescription(name, descText);
+      const res = await profilesApi.updateProfileDescription(name, descText);
       // Profile-list state always reflects the persisted result, but only
       // touch the open editor if it's still showing this profile.
       setProfiles((prev) =>
@@ -782,7 +786,7 @@ export default function ProfilesPage() {
     setDescribing(true);
     activeDescRequest.current = name;
     try {
-      const res = await api.describeProfileAuto(name);
+      const res = await profilesApi.describeProfileAuto(name);
       const current = activeDescRequest.current === name;
       if (res.ok && res.description != null) {
         if (current) setDescText(res.description);
@@ -835,7 +839,7 @@ export default function ProfilesPage() {
     if (!picked) return;
     setModelSaving(true);
     try {
-      await api.setProfileModel(name, picked.provider, picked.model);
+      await profilesApi.setProfileModel(name, picked.provider, picked.model);
       showToast(`${L.modelSaved}: ${picked.model}`, "success");
       setProfiles((prev) =>
         prev.map((p) =>
@@ -864,7 +868,7 @@ export default function ProfilesPage() {
   const handleCopyTerminalCommand = async (name: string) => {
     let cmd: string;
     try {
-      const res = await api.getProfileSetupCommand(name);
+      const res = await profilesApi.getProfileSetupCommand(name);
       cmd = res.command;
     } catch (e) {
       showToast(`${t.status.error}: ${errorMessage(e)}`, "error");
@@ -881,7 +885,7 @@ export default function ProfilesPage() {
     onDelete: useCallback(
       async (name: string) => {
         try {
-          await api.deleteProfile(name);
+          await profilesApi.deleteProfile(name);
           showToast(`${t.profiles.deleted}: ${name}`, "success");
           load();
         } catch (e) {
@@ -1143,29 +1147,8 @@ export default function ProfilesPage() {
         </div>
       )}
 
-      {/* Active profile banner */}
-      {activeInfo && (
-        <Card>
-          <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 text-xs">
-            <span className="flex items-center gap-2 text-muted-foreground">
-              <Check className="h-3.5 w-3.5 text-success" />
-
-              <span>
-                {L.activeProfile}:{" "}
-                <span className="font-medium text-foreground">
-                  {activeInfo.active}
-                </span>
-              </span>
-            </span>
-
-            {activeInfo.current !== activeInfo.active && (
-              <span className="font-mono text-muted-foreground/80">
-                ({activeInfo.current})
-              </span>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      <ActiveProfileBanner info={activeInfo} label={L.activeProfile} />
+      <UnfinishedDeletesNotice items={unfinishedDeletes} />
 
       {/* List */}
       <div className="flex flex-col gap-3">

@@ -30,7 +30,7 @@ _SETTINGS = (
 
 def agentproxy_settings() -> dict[str, str]:
     from hermes_cli.config import load_config_readonly
-    from tools.terminal_scope import terminal_env
+    from terminal_backends.terminal_scope import terminal_env
 
     # ``terminal.ap_agent`` etc. are plugin keys, so core's TERMINAL_CONFIG_ENV_MAP never bridges them to
     # the environment: read them from the (profile-scoped) config here or a YAML edit silently does nothing.

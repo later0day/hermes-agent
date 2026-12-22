@@ -2,6 +2,67 @@ import { textWithoutReferenceLines } from '@/components/assistant-ui/reference-k
 import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
 import { isLiveTailReplyId } from '@/lib/spoken-reply'
 
+import { isLiveTailRow } from './optimistic-user-dedup'
+import { transcriptRowIds } from './pending-turn-identity'
+
+/**
+ * message.complete settled this stream row while REST was in flight, and
+ * the page already carries the same reply under its committed id (#70209).
+ * Only a row the page newly added counts: one already in the baseline is an
+ * earlier turn's answer (a resent prompt can repeat it word for word). An
+ * errored row carries a failure the committed text cannot show.
+ */
+export function committedAnswerOnPage(
+  page: ChatMessage[],
+  baselineById: ReadonlyMap<string, ChatMessage>,
+  current: ChatMessage
+): boolean {
+  const texts = [chatMessageText(current), replyAfterLastTool(current)]
+    .map(text => textWithoutReferenceLines(text).trim())
+    .filter(Boolean)
+
+  const lastUser = page.findLastIndex(message => message.role === 'user')
+  const liveRows = transcriptRowIds(current)
+
+  return (
+    Boolean(texts.length) &&
+    page.some((message, index) => {
+      if (
+        !(index > lastUser) ||
+        message.role !== 'assistant' ||
+        baselineById.has(message.id) ||
+        isLiveTailRow(message)
+      ) {
+        return false
+      }
+
+      // The completion bound the reply to its stored row. A tool turn's
+      // history folds that row into the bubble that opened the turn, whose
+      // text also carries the narration, so match the row, not the words.
+      if (liveRows.length && transcriptRowIds(message).some(id => liveRows.includes(id))) {
+        return true
+      }
+
+      // The committed row and the settled live row capture the same reply
+      // at two moments while it kept streaming, so neither side is
+      // guaranteed to be textually identical: accept either as a forward
+      // text-extension of the other, the same trade
+      // removeRepresentedLocalLiveProjection made in 2494b95929. A folded
+      // tool turn is compared by its answer, the text after its last tool.
+      return [chatMessageText(message), replyAfterLastTool(message)].some(full => {
+        const candidate = textWithoutReferenceLines(full).trim()
+
+        return texts.some(
+          text =>
+            candidate === text ||
+            isStrictAnswerTextExtension(candidate, text) ||
+            isStrictAnswerTextExtension(text, candidate)
+        )
+      })
+    })
+  )
+}
+
 /**
  * True when `next` is a pure forward extension of the previous *answer* text.
  * Empty previous answer never accepts a dump as an extension — that is how the
@@ -25,11 +86,51 @@ export function replyAfterLastTool(message: ChatMessage): string {
   return chatMessageText({ ...message, parts: message.parts.slice(lastTool + 1) })
 }
 
+/** Text of the response that follows a folded tool round, not the commentary before it. */
+export function lastFoldedResponseText(message: ChatMessage): string {
+  let afterTool = false
+  let text = ''
+
+  for (const part of message.parts) {
+    if (part.type === 'tool-call') {
+      afterTool = true
+      text = ''
+
+      continue
+    }
+
+    if (afterTool && part.type === 'text') {
+      text = textWithoutReferenceLines(part.text).trim()
+    }
+  }
+
+  return afterTool ? text : ''
+}
+
 const spokenText = (message: ChatMessage) =>
   message.parts
     .flatMap(part => (part.type === 'text' ? [part.text] : []))
     .join(' ')
     .replace(/\s+/g, ' ')
+
+/**
+ * The part of a committed bubble a live row is held to. A live row that opens
+ * on a tool call began where a seal (interim narration) cut the turn, while
+ * history folds narration, tools and answer into one bubble: read that bubble
+ * from the same call on (call ids are unique to the turn). Null when the
+ * bubble does not hold that call.
+ */
+function committedFrom(message: ChatMessage, live: ChatMessage): ChatMessage | null {
+  const opening = live.parts[0]
+
+  if (opening?.type !== 'tool-call') {
+    return message
+  }
+
+  const at = message.parts.findIndex(part => part.type === 'tool-call' && part.toolCallId === opening.toolCallId)
+
+  return opening.toolCallId && at >= 0 ? { ...message, parts: message.parts.slice(at) } : null
+}
 
 /**
  * Whether a committed bubble already holds the reply a stale live snapshot was
@@ -82,14 +183,12 @@ export function pageReplyCommittingLiveRow(
 
   const said = spokenText(live).trim()
 
-  return page.findIndex(
-    (message, index) =>
-      index > pagePrompt &&
-      message.role === 'assistant' &&
-      committedNew(message) &&
-      committedReplyCovers(message, said) &&
-      extendsBetweenWords(spokenText(message).trim(), said)
-  )
+  return page.findIndex((message, index) => {
+    const stored =
+      index > pagePrompt && message.role === 'assistant' && committedNew(message) ? committedFrom(message, live) : null
+
+    return stored !== null && committedReplyCovers(stored, said) && extendsBetweenWords(spokenText(stored).trim(), said)
+  })
 }
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u

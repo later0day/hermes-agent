@@ -153,6 +153,133 @@ class TestProfileScopedSkills:
         assert [r["locked"] for r in resp.json()] == [False]
 
 
+class TestProfileSkillRoutes:
+    def test_registered_order_and_endpoints(self, client):
+        from fastapi.routing import APIRoute
+        from hermes_cli.web_routers import profiles as profile_routes, skills as skill_routes
+
+        expected = [
+            ("GET", "/api/profiles/{name}/skills", skill_routes.get_profile_skills),
+            ("POST", "/api/profiles/{name}/skills/copy", skill_routes.copy_profile_skills),
+            ("GET", "/api/profiles/{name}/skills/{skill_path:path}/manifest",
+             skill_routes.get_profile_skill_manifest),
+            ("PUT", "/api/profiles/{name}/skills/{skill_path:path}/manifest",
+             skill_routes.update_profile_skill_manifest),
+            ("DELETE", "/api/profiles/{name}/skills/{skill_path:path}",
+             skill_routes.delete_profile_skill),
+        ]
+        assert [(next(iter(r.methods)), r.path, r.endpoint)
+                for r in skill_routes.profiles_router.routes if isinstance(r, APIRoute)] == expected
+        routes = [r for r in client.app.routes if isinstance(r, APIRoute)]
+        indices = [next(i for i, r in enumerate(routes) if r.endpoint is endpoint)
+                   for _, _, endpoint in expected]
+        assert indices == list(range(indices[0], indices[0] + len(expected)))
+        assert routes[indices[0] - 1].endpoint is profile_routes.describe_profile_endpoint
+        assert routes[indices[-1] + 1].endpoint is profile_routes.list_agent_audit
+        for i, (method, path, endpoint) in zip(indices, expected):
+            assert routes[i].methods == {method}
+            assert routes[i].path == path
+            assert routes[i].endpoint is endpoint
+        hub = {r.endpoint for r in skill_routes.hub_router.routes if isinstance(r, APIRoute)}
+        ordinary = {r.endpoint for r in skill_routes.router.routes if isinstance(r, APIRoute)}
+        assert max(i for i, r in enumerate(routes) if r.endpoint in hub) < indices[0]
+        assert indices[-1] < min(i for i, r in enumerate(routes) if r.endpoint in ordinary)
+        assert skill_routes.logger is profile_routes.logger
+
+    @pytest.mark.parametrize("method,path,body", [
+        ("GET", "/api/profiles/worker_alpha/skills", None),
+        ("POST", "/api/profiles/worker_alpha/skills/copy", {"source_profile": "default"}),
+        ("GET", "/api/profiles/worker_alpha/skills/worker-skill/manifest", None),
+        ("PUT", "/api/profiles/worker_alpha/skills/worker-skill/manifest", {"content": "blocked"}),
+        ("DELETE", "/api/profiles/worker_alpha/skills/worker-skill", None),
+    ])
+    @pytest.mark.parametrize("token", [None, "invalid-test-token"])
+    def test_session_auth_required(self, client, isolated_profiles, method, path, body, token):
+        from hermes_cli.web_server import _SESSION_HEADER_NAME
+
+        manifest = isolated_profiles["worker_alpha"] / "skills" / "worker-skill" / "SKILL.md"
+        before = manifest.read_bytes()
+        client.headers.pop(_SESSION_HEADER_NAME)
+        if token is not None:
+            client.headers[_SESSION_HEADER_NAME] = token
+        response = client.request(method, path, json=body)
+        assert response.status_code == 401
+        assert manifest.read_bytes() == before
+        assert not (isolated_profiles["worker_alpha"] / "skills" / "dashboard-skill").exists()
+
+    def test_http_round_trip_preserves_profile_helpers_resolver_and_audits(
+            self, client, isolated_profiles, monkeypatch, tmp_path):
+        from gateway import agent_audit
+
+        audit_path = tmp_path / "agent-audit.jsonl"
+        monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
+        original_resolver = _web_server_profiles._resolve_profile_dir
+        original_summary = _web_server_profiles._profile_skills_summary
+        resolved = []
+        summaries = []
+
+        def resolve(name):
+            resolved.append((name, threading.current_thread().name))
+            return original_resolver(name)
+
+        def summarize(home, **kwargs):
+            summaries.append((home, kwargs))
+            return original_summary(home, **kwargs)
+
+        # Patch the helper owner AFTER the app/router imports, including the thread hop.
+        monkeypatch.setattr(_web_server_profiles, "_resolve_profile_dir", resolve)
+        monkeypatch.setattr(_web_server_profiles, "_profile_skills_summary", summarize)
+        default_md = isolated_profiles["default"] / "skills" / "dashboard-skill" / "SKILL.md"
+        before = default_md.read_bytes()
+        base = "/api/profiles/worker_alpha/skills"
+        response = client.post(base + "/copy", json={
+            "source_profile": "default", "skills": ["dashboard-skill"],
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["copied_skills"] == ["dashboard-skill"]
+        assert any(name == "worker_alpha" and "worker" in thread.lower()
+                   for name, thread in resolved)
+        response = client.get(base)
+        assert response.status_code == 200, response.text
+        assert response.json()["skills"]["names"] == ["dashboard-skill", "worker-skill"]
+        assert (isolated_profiles["worker_alpha"], {"limit": None}) in summaries
+        response = client.get(base + "/dashboard-skill/manifest")
+        assert response.status_code == 200, response.text
+        assert response.json()["content"] == before.decode()
+        response = client.put(base + "/dashboard-skill/manifest", json={"content": "updated\n"})
+        assert response.status_code == 200, response.text
+        worker_md = isolated_profiles["worker_alpha"] / "skills" / "dashboard-skill" / "SKILL.md"
+        assert worker_md.read_text() == "updated\n"
+        response = client.delete(base + "/dashboard-skill")
+        assert response.status_code == 200, response.text
+        assert response.json()["skills"]["names"] == ["worker-skill"]
+        assert not worker_md.exists()
+        assert default_md.read_bytes() == before
+        events = [yaml.safe_load(line) for line in audit_path.read_text().splitlines()]
+        assert [event["action"] for event in events] == [
+            "agent.skills_copy", "agent.skill_update", "agent.skill_delete",
+        ]
+        assert {event["profile_name"] for event in events} == {"worker_alpha"}
+
+    @pytest.mark.parametrize("method,path,body", [
+        ("POST", "/api/profiles/worker_alpha/skills/copy",
+         {"source_profile": "default", "skills": ["../secret"]}),
+        ("GET", "/api/profiles/worker_alpha/skills/%2e%2e%2fsecret/manifest", None),
+        ("PUT", "/api/profiles/worker_alpha/skills/%2e%2e%2fsecret/manifest", {"content": "blocked"}),
+        ("DELETE", "/api/profiles/worker_alpha/skills/%2e%2e%2fsecret", None),
+        ("PUT", "/api/profiles/default/skills/dashboard-skill/manifest", {"content": "blocked"}),
+        ("DELETE", "/api/profiles/default/skills/dashboard-skill", None),
+    ])
+    def test_http_rejects_traversal_and_default_mutations(
+            self, client, isolated_profiles, method, path, body):
+        default_md = isolated_profiles["default"] / "skills" / "dashboard-skill" / "SKILL.md"
+        worker_md = isolated_profiles["worker_alpha"] / "skills" / "worker-skill" / "SKILL.md"
+        before = (default_md.read_bytes(), worker_md.read_bytes())
+        response = client.request(method, path, json=body)
+        assert response.status_code == 400, response.text
+        assert (default_md.read_bytes(), worker_md.read_bytes()) == before
+
+
 class TestProfileScopedHubActions:
     def test_hub_action_names_do_not_collide_between_profiles(self):
         assert _web_server_profiles._hub_action_name(

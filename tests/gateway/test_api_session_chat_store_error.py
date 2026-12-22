@@ -26,6 +26,7 @@ async def door(tmp_path, monkeypatch):
     monkeypatch.setattr(run, '_load_gateway_config', lambda: {'platform_toolsets': {'cli': []}})
     store = SessionStore(tmp_path / 'sessions', GatewayConfig())
     runner = SimpleNamespace(session_store=store, _session_db=store.persistence, adapters={}, _draining=False,
+                             _persist_active_agents=lambda: None,
                              _evict_cached_agent=lambda route: None)
     authority = await initialize_session_authority(runner, profile_id='default', instance_id='fixture')
     seed_session(authority.persistence, 'tg', 'telegram')

@@ -37,6 +37,8 @@ import json
 import logging
 from typing import Any
 
+from agent import interrupt_compat, subagent_lifecycle
+
 logger = logging.getLogger(__name__)
 
 
@@ -131,12 +133,9 @@ def decompose_and_route(
     # Broad try/except — failure to interrupt must never lose the
     # decomposition decision.
     try:
-        from agent.subagent_lifecycle import get_active_subagent_parent
-        from agent.interrupt_compat import request_hard_interrupt
-
-        active_agent = get_active_subagent_parent()
+        active_agent = subagent_lifecycle.get_active_subagent_parent()
         if active_agent is not None:
-            interrupted = request_hard_interrupt(
+            interrupted = interrupt_compat.request_hard_interrupt(
                 active_agent,
                 f"decompose_and_route decided: {len(resolved_tasks)} subtasks",
             )
@@ -152,9 +151,8 @@ def decompose_and_route(
             )
     except Exception as exc:
         logger.warning(
-            "decompose_and_route: hard-interrupt raised %s (%s); "
-            "returning decomposition anyway",
-            type(exc).__name__, exc,
+            "decompose_and_route: hard interrupt failed (%s); returning decomposition",
+            type(exc).__name__, exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
         )
 
     return json.dumps(

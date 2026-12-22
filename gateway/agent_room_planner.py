@@ -248,8 +248,8 @@ def plan_room(
 
     try:
         from agent.auxiliary_client import call_llm
-    except Exception as exc:
-        logger.debug("room planner: auxiliary client import failed: %s", exc)
+    except ImportError:
+        logger.debug("room planner: auxiliary client import failed")
         return RoomPlan(rationale="auxiliary client unavailable")
 
     user_msg = USER_TEMPLATE.format(
@@ -270,12 +270,15 @@ def plan_room(
             timeout=timeout,
         )
     except Exception as exc:
-        logger.info("room planner: LLM call failed: %s", exc)
+        logger.info(
+            "room planner: auxiliary LLM call failed (%s); returning no plan", type(exc).__name__,
+            exc_info=(type(exc), RuntimeError(type(exc).__name__), exc.__traceback__),
+        )
         return RoomPlan(rationale=f"LLM error: {type(exc).__name__}")
 
     try:
         raw = resp.choices[0].message.content or ""
-    except Exception:
+    except (AttributeError, IndexError, TypeError):
         raw = ""
 
     parsed = _extract_json_blob(raw)

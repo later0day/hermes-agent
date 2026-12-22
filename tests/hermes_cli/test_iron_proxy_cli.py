@@ -218,10 +218,11 @@ def test_cmd_start_refuses_when_bitwarden_mode_but_disabled(hermes_home, monkeyp
     assert rc == 1
 
 
-def test_cmd_setup_audit_log_failure_is_warning_not_abort(hermes_home, monkeypatch):
+def test_cmd_setup_audit_log_failure_is_warning_not_abort(hermes_home, monkeypatch, capsys):
     """On the pinned v0.39 the daemon never writes audit.log, so a
     pre-create failure must not abort the wizard."""
 
+    monkeypatch.setattr(ip, "ensure_ca_cert", lambda **kw: (hermes_home / "ca.crt", hermes_home / "ca.key"))
     monkeypatch.setattr(ip, "find_iron_proxy", lambda **kw: hermes_home / "iron-proxy")
     monkeypatch.setattr(ip, "discover_provider_mappings", lambda **kw: [
         ip.TokenMapping(
@@ -238,3 +239,4 @@ def test_cmd_setup_audit_log_failure_is_warning_not_abort(hermes_home, monkeypat
 
     rc = proxy_cli.cmd_setup(_args())
     assert rc == 0
+    assert "could not pre-create audit log (synthetic)" in capsys.readouterr().out
