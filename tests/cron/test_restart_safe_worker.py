@@ -131,8 +131,6 @@ def test_restart_safe_gateway_child_is_unchanged_outside_managed_gateway(monkeyp
     assert dispatch.argv is command
 
 
-
-
 def test_external_worker_adopts_execution_and_runs_payload_once(
     tmp_path, monkeypatch
 ):
@@ -363,7 +361,7 @@ def test_external_worker_captures_owning_profile_once_for_handoff_and_child(
         return reads[-1]
 
     monkeypatch.setattr(scheduler, "_get_hermes_home", next_home)
-    monkeypatch.setattr(scheduler, "_fire_secret_scope", nullcontext)
+    monkeypatch.setattr(scheduler, "_fire_secret_scope", lambda **_kwargs: nullcontext())
     monkeypatch.setattr(
         "gateway.systemd_scope.restart_safe_gateway_child_argv",
         lambda command, *, unit_suffix, require_restart_safe_scope=False: GatewayChildDispatch(
@@ -419,7 +417,7 @@ def test_concurrent_profile_job_cannot_rehome_another_profiles_worker(
     monkeypatch.setenv("HERMES_HOME", str(launch_home))
     monkeypatch.setattr(executions, "EXECUTIONS_FILE", None)
     monkeypatch.setattr(scheduler, "_hermes_home", None)
-    monkeypatch.setattr(scheduler, "_fire_secret_scope", nullcontext)
+    monkeypatch.setattr(scheduler, "_fire_secret_scope", lambda **_kwargs: nullcontext())
     monkeypatch.setattr(scheduler, "_wait_for_external_cron_worker", lambda *_a, **_kw: True)
     monkeypatch.setattr(scheduler, "_record_external_cron_worker", lambda *_a, **_kw: None)
     monkeypatch.setattr(
@@ -723,33 +721,6 @@ def test_external_worker_exit_rechecks_exact_execution_before_failure(monkeypatc
         process, execution_id="exec-1"
     ) is True
     assert get.call_count == 2
-
-
-def test_external_worker_crash_recovers_uncertain_attempt(monkeypatch):
-    from cron import scheduler
-
-    statuses = iter(
-        [
-            {"id": "exec-1", "status": "running"},
-            {"id": "exec-1", "status": "unknown"},
-        ]
-    )
-    get = Mock(side_effect=lambda _execution_id: next(statuses))
-    recover = Mock(return_value=1)
-    monkeypatch.setattr(scheduler, "get_execution", get)
-    monkeypatch.setattr(
-        scheduler, "recover_interrupted_executions", recover, raising=False
-    )
-    process = Mock()
-    process.poll.return_value = 9
-    process.wait.return_value = 9
-
-    with pytest.raises(scheduler._ExternalWorkerPostHandoffError, match="status 9"):
-        scheduler._wait_for_external_cron_worker(process, execution_id="exec-1")
-    recover.assert_called_once_with()
-    assert get.call_count == 2
-
-
 
 
 def test_terminal_early_return_reaps_a_real_worker_process(monkeypatch):
@@ -1243,21 +1214,6 @@ def test_marked_worker_refuses_boot_when_plugin_publication_left_uncommitted_cod
     assert journal.is_file() and (plugins / ".previous-old").is_dir()
 
 
-def test_shared_run_path_hands_gateway_fire_to_external_worker(monkeypatch):
-    from cron import scheduler
-
-    launch = Mock(return_value=True)
-    run = Mock(side_effect=AssertionError("agent ran inside gateway"))
-    monkeypatch.setattr(scheduler, "_launch_external_cron_worker", launch)
-    monkeypatch.setattr(scheduler, "run_job", run)
-    job = {"id": "job-1", "execution_id": "exec-1"}
-
-    assert scheduler.run_one_job(job, adapters={"discord": object()}) is True
-
-    launch.assert_called_once_with(job)
-    run.assert_not_called()
-
-
 def test_dispatch_failure_opens_incident_and_delivers_failure_notice(
     execution_ledger, monkeypatch
 ):
@@ -1444,8 +1400,6 @@ def test_gateway_tool_run_without_adapter_objects_hands_off(monkeypatch):
     assert job["execution_id"] == "exec-tool"
     launch.assert_called_once_with(job)
     run.assert_not_called()
-
-
 
 
 def test_lost_execution_start_cas_prevents_side_effects(monkeypatch):

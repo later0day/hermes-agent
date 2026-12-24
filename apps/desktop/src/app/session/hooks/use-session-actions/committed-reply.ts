@@ -1,5 +1,5 @@
 import { textWithoutReferenceLines } from '@/components/assistant-ui/reference-kinds'
-import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
+import { type ChatMessage, chatMessageText, isTurnPrompt } from '@/lib/chat-messages'
 import { isLiveTailReplyId } from '@/lib/spoken-reply'
 
 import { isLiveTailRow } from './optimistic-user-dedup'
@@ -21,7 +21,7 @@ export function committedAnswerOnPage(
     .map(text => textWithoutReferenceLines(text).trim())
     .filter(Boolean)
 
-  const lastUser = page.findLastIndex(message => message.role === 'user')
+  const lastUser = page.findLastIndex(isTurnPrompt)
   const liveRows = transcriptRowIds(current)
 
   return (
@@ -143,6 +143,31 @@ export function committedReplyCovers(message: ChatMessage, snapshot: string): bo
   return (
     Boolean(replyAfterLastTool(message).trim()) &&
     isStrictAnswerTextExtension(spokenText(message), snapshot.replace(/\s+/g, ' '))
+  )
+}
+
+/**
+ * A settled live-tail reply the backend has not committed yet is the only
+ * copy of that reply and must survive a stale refreshed page (#121613).
+ * Stream-id rows already count as pending; this covers the settled rows that
+ * do not (an interim id the completion settled onto, or an appended
+ * `assistant-<ts>` bubble). Only the single newest row is guarded: anything
+ * with a newer local row after it (stale compression history, a superseded
+ * segment, the next turn's stream) belongs to the reconcile paths. Interim,
+ * hidden, and persisted rows stay out for the same reason: superseded
+ * interims, invisible rows, and fetchable rows are not the live tail.
+ */
+export function isSettledUnpersistedTail(messages: ChatMessage[], index: number): boolean {
+  const message = messages[index]
+
+  return (
+    index === messages.length - 1 &&
+    message.role === 'assistant' &&
+    message.pending !== true &&
+    message.interim !== true &&
+    message.hidden !== true &&
+    message.rowId === undefined &&
+    chatMessageText(message).trim() !== ''
   )
 }
 

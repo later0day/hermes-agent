@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field, RootModel
 
 from .base import JsonValue, Params, Result
-from .common import CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
+from .common import ApprovalJob, CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
 from .connectors_operation import ConnectionRequestPayload
 from .sessions import OpenRequestEntry, TodoState
 from .canonical import (AdmissionStatus, CanonicalClientLabel, CanonicalSessionRef, PromptResponseResult,
@@ -132,13 +132,15 @@ class CanonicalPendingPrompt(Result):
     command: str | None = None
     description: str | None = None
     # The prompt envelope's ``kind`` is approval/clarify; this is the approval card's kind.
-    approval_kind: Literal['command', 'access', 'network'] | None = None
+    approval_kind: Literal['command', 'access', 'network', 'schedule', 'schedule_edit'] | None = None
     path: str | None = None
     access: Literal['read', 'read_write'] | None = None
     host: str | None = None
     label: str | None = None
     risk: str | None = None
     edit: dict[str, JsonValue] | None = None
+    # A batched schedule card's jobs ({index, name, summary}); ``include`` on the answer names those kept.
+    jobs: list[ApprovalJob] | None = None
     question: str | None = None
     multi_select: bool | None = None
     # Local viewer turns: the seconds the gateway waits before it gives up on this prompt.
@@ -388,6 +390,8 @@ class CanonicalCorrectionAck(Result):
     # Only on a 'rejected' no agent ever saw (none was live): safe to admit as the next prompt. A plain
     # 'rejected' may follow delivery (a Codex steer whose ACK timed out), so clients never re-send it.
     delivered: Literal[False] | None = None
+    # Accepted: the id the stored row carries (``display_metadata.submission_id``).
+    submission_id: str | None = None
 
 
 class CanonicalCorrectionResult(RootModel):
@@ -402,6 +406,9 @@ class CanonicalApprovalParams(CanonicalControlParams):
     choice: str
     # Folder/site denials only; PendingControls refuses this field for command approvals.
     reason: str | None = None
+    # Only for a prompt that lists ``jobs``, and then required on an allow: without it the allow is
+    # refused (invalid_params), never read as every job.
+    include: list[int] | None = None
 
 
 class CanonicalEventsParams(CanonicalSessionParams):

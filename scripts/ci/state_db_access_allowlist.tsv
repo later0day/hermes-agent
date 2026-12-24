@@ -1,3 +1,7 @@
 # Files outside persistence/ allowed to keep raw state.db access: path<TAB>reason.
 # A new line needs a persistence-owner review (see Making storage changes in the session storage guide).
 hermes_cli/backup_sqlite.py	integrity check of the emergency snapshot copy; stdlib-only so Desktop runs it without app imports
+gateway/hosted_room_actions.py	existing local hosted-room action repository; profile-scoped pending actions use its dedicated schema
+gateway/room_mirror_db.py	existing local room notification subscription repository and upgrade path; not canonical session storage
+gateway/room_task_dag.py	existing local room dependency graph repository and upgrade path; not canonical session storage
+scripts/migrate_m1_to_m3.py	explicit offline local room migration; reads legacy session rows and writes the separate room database

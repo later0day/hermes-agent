@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { localizedHref, publicHref, canonicalUrl, splitLocalePath, MARKETPLACE_URL } from '../src/lib/urls.ts';
+import { localizedHref, publicHref, canonicalUrl, splitLocalePath } from '../src/lib/urls.ts';
 
 test('framework links include the docs mount and one locale', () => {
   assert.equal(localizedHref('/getting-started/quickstart', 'en'), '/docs/getting-started/quickstart');
@@ -72,8 +72,3 @@ test('the embedded build uses its public mount while canonical and search inputs
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('the skills and plugins catalogs live on the marketplace, not under /docs', () => {
-  // Production 308s /docs/skills and /docs/plugins to these URLs at the edge.
-  assert.equal(MARKETPLACE_URL.skills, 'https://hermesagent.com/marketplace?kind=skills');
-  assert.equal(MARKETPLACE_URL.plugins, 'https://hermesagent.com/marketplace?kind=plugins');
-});

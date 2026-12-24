@@ -513,12 +513,15 @@ class AuthorityConnection:
             _log_refusal(getattr(self.actor, 'profile_id', None), method, exc)
             return {'jsonrpc': '2.0', 'id': rid, 'error': {
                 'code': 4001, 'message': exc.reason, 'data': _refusal_data(exc)}}
-        from gateway.session_presence import touch
+        from gateway.session_presence import INPUT_METHODS, touch
         try:
             touch(self, method, params)  # the user's own input, even when the request is then refused
         except Exception:  # health: allow BLE001 -- observing input never fails the request
             logger.debug('presence touch failed for %s', method, exc_info=True)
         ref = SessionRef(self.actor.profile_id, params.get('session_id', ''))
+        if method in INPUT_METHODS:
+            from gateway.session_viewer_close import unpark_viewers
+            unpark_viewers(self.authority, ref.session_id, self.actor)
         from tui_gateway.contracts.registry import (
             CANONICAL_METHODS, METHODS, canonical_param_problems, check_params_accepted, check_result,
             unknown_method_message,
@@ -938,7 +941,8 @@ class AuthorityConnection:
             # after list_sessions projects the tip (#139306). A hosted-room member (``bot_room``)
             # or a cron job runs on a local session whose row carries that label instead of
             # ``local`` (#148581), so the row's local owner ``chat_id`` decides, as in authorize().
-            local_session = row is not None and str(row.chat_id or '').startswith('local-')
+            local_session = (row is not None and str(row.chat_id or '').startswith('local-')
+                             and ref.session_id != row.chat_id)  # the owner id keeps its own catch-up
             if row and (row.source in LEGACY_LOCAL_SOURCES | {Platform.LOCAL.value}
                         or local_session
                         or adopts_client_history(self.authority, self.actor, row)):
@@ -1006,8 +1010,13 @@ class AuthorityConnection:
             # A micro-compaction merge stays in ``messages`` (an undo target); its originals are what shows.
             display['display_messages'] = display_projection(
                 [row for row in history if not model_only(row)], self.authority.profile_id)
-        return {'session_id': ref.session_id, 'stored_session_id': ref.session_id,
-                **await _resume_transcript(self.authority, ref, snapshot, history, omit), **display,
+        transcript = await _resume_transcript(self.authority, ref, snapshot, history, omit)
+        if params.get('source') == 'desktop' and not omit:
+            # Desktop paints ``messages`` as it paints a REST history page, so they get that page's display
+            # fields (``display_content``, ``display_kind``); ``content`` stays the stored text.
+            from hermes_cli.web_routers.sessions import _project_for_display
+            transcript['messages'] = await to_thread(_project_for_display, history, home=self.authority.profile_id)
+        return {'session_id': ref.session_id, 'stored_session_id': ref.session_id, **transcript, **display,
                 'running': snapshot.handle.execution_state == 'running',
                 'authority_epoch': snapshot.handle.authority_epoch,
                 'replay_epoch': snapshot.replay_epoch, 'last_sequence': snapshot.last_sequence,
@@ -1313,7 +1322,7 @@ class AuthorityConnection:
         hold_queue = params.get('hold_queue') is True
         store_task = None
 
-        def arm_hold():
+        def arm_hold(_stopped=None):  # also on_stopped: the hold is armed whether or not it landed
             nonlocal store_task
             queued = hold(self.authority, ref, generation)
             if queued:
@@ -1369,9 +1378,9 @@ class AuthorityConnection:
 
     async def respond(self, ref, params):
         required = {"session_id", "execution_generation", "prompt_id", "choice"}
-        if set(params) not in (required, required | {"reason"}):
+        if not required.issubset(params) or set(params) - (required | {"reason", "include"}):
             raise AuthorityRefusal("invalid_params")
-        response = {key: params[key] for key in ("choice", "reason") if key in params}
+        response = {key: params[key] for key in ("choice", "reason", "include") if key in params}
         return await self.authority.respond(self.actor, ref, params["execution_generation"],
                                             params["prompt_id"], response)
 

@@ -3,9 +3,9 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { type ComponentProps, lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 
 import { CloudSignInPendingStrip } from '@/app/settings/cloud-sign-in-pending'
+import { $firstRunRemoteSetupOpen } from '@/components/shell-modal-hosts'
 import { Button } from '@/components/ui/button'
 import { DialogCloseButton } from '@/components/ui/dialog'
-import { DialogPortalContainerContext } from '@/components/ui/dialog-portal-context'
 import { ErrorIcon } from '@/components/ui/error-state'
 import { Loader } from '@/components/ui/loader'
 import { LogView } from '@/components/ui/log-view'
@@ -17,12 +17,13 @@ import { DESKTOP_DOCS_URL } from '@/lib/docs'
 import { openExternalLink } from '@/lib/external-link'
 import { hostHas } from '@/lib/host-capabilities'
 import { ChevronLeft, ExternalLink, FileText, Loader2, LogIn, RefreshCw, SlidersHorizontal, Wrench } from '@/lib/icons'
-import { $desktopBoot, triggerInPlaceBootRetry } from '@/store/boot'
+import { $desktopBoot, type DesktopBootState, triggerInPlaceBootRetry } from '@/store/boot'
 import { notify, notifyError } from '@/store/notifications'
 import { $desktopOnboarding } from '@/store/onboarding'
 import { clearAllSidebarSnapshots } from '@/store/sidebar-snapshot'
 
-import { classifyLocalBootFailure, type LocalBootFailureCopy, localBootFailureCopy } from './boot-failure-cause'
+import { classifyLocalBootFailure, type LocalBootFailureCopy, localBootFailureCopy, plainBootFailureCopy } from './boot-failure-cause'
+import { BootFailureModal } from './boot-failure-modal'
 import type { RemoteReauth } from './boot-failure-reauth'
 import {
   deriveProviderShape,
@@ -189,45 +190,6 @@ function resolveRecoveryActions(input: RecoveryActionsInput): { actions: Recover
 // exited during startup, bootstrap latched, …). Without this the app shell
 // renders dead — "gateway offline", no composer, only a toast — with no way
 // to retry, repair the install, switch the gateway, or find the logs.
-function BootFailureModal({
-  children,
-  onDismiss,
-  title
-}: {
-  children: ReactNode
-  onDismiss: () => void
-  title?: string
-}) {
-  const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null)
-
-  return (
-    <DialogPrimitive.Root
-      onOpenChange={open => {
-        if (!open) {
-          onDismiss()
-        }
-      }}
-      open
-    >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Content aria-describedby={undefined} aria-modal="true" asChild ref={setContentNode}>
-          <div
-            className="fixed inset-0 z-(--z-setup) flex items-center justify-center bg-(--ui-chat-surface-background) p-6"
-            // Masks the whole app on boot failure — must stay filled under window
-            // glass. Contract: `[data-glass-opaque]` in styles.css.
-            data-glass-opaque=""
-          >
-            <DialogPortalContainerContext.Provider value={contentNode}>
-              {title ? <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title> : null}
-              {children}
-            </DialogPortalContainerContext.Provider>
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
-  )
-}
-
 /** What the app shows over a failed startup: sign-in instructions for a signed-out Webapp tab,
  * recovery steps for everything else. */
 export function StartupOverlay() {
@@ -258,8 +220,60 @@ function WebappSignInOverlay() {
   )
 }
 
+function recoveryPresentation(
+  t: ReturnType<typeof useI18n>['t'],
+  boot: DesktopBootState,
+  config: DesktopConnectionConfig | null,
+  remoteOnly: boolean,
+  reauth: RemoteReauth | null
+) {
+  const copy = t.boot.failure
+  const failureCopy: LocalBootFailureCopy = config?.mode === 'ssh'
+    ? { headline: sshBootFailureHeadline(config, boot.error, t.settings.gateway, boot.errorKind), rawDetail: null }
+    : remoteOnly
+      ? plainBootFailureCopy(boot.error || copy.title)
+      : localBootFailureCopy(boot.error, t.boot.causes)
+
+  if (reauth) {
+    return { failureCopy, title: copy.remoteTitle, description: copy.remoteDescription }
+  }
+
+  if (boot.isCloudBackendDown) {
+    return { failureCopy, title: copy.cloudDownTitle, description: copy.cloudDownDescription }
+  }
+
+  const description = remoteOnly
+    ? (config?.envOverride ? t.settings.gateway.envOverrideTitle : t.install.remoteSetupDesc)
+    : copy.description
+
+  return { failureCopy, title: copy.title, description }
+}
+
+// The full settings pane includes local fallbacks. Light reuses its first-run
+// form instead, unless the launch environment owns the connection.
+function recoveryActionsForHost(input: RecoveryActionsInput, remoteOnly: boolean, config: DesktopConnectionConfig | null, connectLabel: string) {
+  if (!remoteOnly) {
+    return resolveRecoveryActions(input)
+  }
+
+  const recovery = resolveRecoveryActions({ ...input, canManageGateway: false })
+
+  if (input.canManageGateway && config && !config.envOverride) {
+    recovery.actions.push({
+      key: 'connect',
+      label: connectLabel,
+      onClick: () => $firstRunRemoteSetupOpen.set(true),
+      variant: 'secondary'
+    })
+  }
+
+  return recovery
+}
+
 export function BootFailureOverlay() {
   const boot = useStore($desktopBoot)
+  const remoteOnly = window.hermesDesktop?.remoteOnlyBackend === true
+  const editingRemote = useStore($firstRunRemoteSetupOpen)
   const onboarding = useStore($desktopOnboarding)
   const { t } = useI18n()
   const [busy, setBusy] = useState<BusyAction>(null)
@@ -392,7 +406,7 @@ export function BootFailureOverlay() {
     }
   }, [boot.error, visible])
 
-  if (!visible || suppressed) {
+  if (!visible || suppressed || (remoteOnly && editingRemote)) {
     return null
   }
 
@@ -540,16 +554,12 @@ export function BootFailureOverlay() {
 
   const openLogs = () => void window.hermesDesktop?.revealLogs().catch(() => undefined)
 
-  const dismiss = () => setDismissedError(boot.error)
+  // A failed Light launch has no working local shell to dismiss to.
+  const dismiss = () => !remoteOnly && setDismissedError(boot.error)
 
   const copy = t.boot.failure
 
-  // SSH failures keep their own gloss; every other local failure is classified
-  // into one plain sentence, raw output collapsed underneath (desktop-05).
-  const failureCopy: LocalBootFailureCopy =
-    connectionConfig?.mode === 'ssh'
-      ? { headline: sshBootFailureHeadline(connectionConfig, boot.error, t.settings.gateway, boot.errorKind), rawDetail: null }
-      : localBootFailureCopy(boot.error, t.boot.causes)
+  const { failureCopy, title, description } = recoveryPresentation(t, boot, connectionConfig, remoteOnly, remoteReauth)
 
   const label = signInLabel(remoteReauth, {
     identityProvider: copy.identityProvider,
@@ -563,7 +573,7 @@ export function BootFailureOverlay() {
   // guidance instead of the generic remote-failure copy (#85335).
   const cloudDown = Boolean(boot.isCloudBackendDown)
 
-  const { actions, hint } = resolveRecoveryActions({
+  const { actions, hint } = recoveryActionsForHost({
     bootError: boot.error,
     bundled,
     canManageGateway,
@@ -577,7 +587,7 @@ export function BootFailureOverlay() {
     onSwitchLocal: () => void switchToLocalGateway(),
     remoteFailure,
     remoteReauth
-  })
+  }, remoteOnly, connectionConfig, t.install.connectExistingTitle)
 
   if (view === 'connect') {
     return (
@@ -607,17 +617,17 @@ export function BootFailureOverlay() {
   return (
     <BootFailureModal onDismiss={dismiss}>
       <div className="relative w-full max-w-[40rem] overflow-hidden rounded-xl border border-(--stroke-nous) bg-(--ui-chat-bubble-background) shadow-nous">
-        <DialogCloseButton />
+        {!remoteOnly && <DialogCloseButton />}
         <div className="flex items-start gap-3 px-5 py-4 pr-12">
           <ErrorIcon className="mt-0.5" size="1.25rem" />
           <div>
             <DialogPrimitive.Title asChild>
               <h2 className="text-[0.9375rem] font-semibold tracking-tight">
-                {remoteReauth ? copy.remoteTitle : cloudDown ? copy.cloudDownTitle : copy.title}
+                {title}
               </h2>
             </DialogPrimitive.Title>
             <p className="mt-1 text-[0.8125rem] leading-5 text-(--ui-text-tertiary)">
-              {remoteReauth ? copy.remoteDescription : cloudDown ? copy.cloudDownDescription : copy.description}
+              {description}
             </p>
           </div>
         </div>

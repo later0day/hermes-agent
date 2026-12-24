@@ -269,7 +269,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
         const answer =
           kind === 'clarify'
             ? { answer: typeof result.answer === 'string' ? result.answer : '' }
-            : { choice: result.choice, ...(denialReason ? { reason: denialReason } : {}) }
+            : { choice: result.choice, ...(denialReason ? { reason: denialReason } : {}), ...(Array.isArray(result.include) ? { include: result.include } : {}) }
 
         void this.request(`${kind}.respond`, { session_id: sid, profile, request_id: id, ...answer }).catch(() =>
           this.recoverCanonicalPrompt(id, sid, profile, generation)
@@ -1171,6 +1171,15 @@ export class HermesGateway extends JsonRpcGatewayClient {
     return this.attached.has(key) || this.resumedAs.has(key)
   }
 
+  // The gateway stops counting this socket as watching an archived chat: using it again has to resume it first.
+  private forgetAttachment(sessionId: string, profile: unknown): void {
+    this.attached.delete(canonicalSessionKey(sessionId, profile))
+
+    for (const [segment, owner] of this.resumedAs) {
+      if (owner === sessionId) { this.resumedAs.delete(segment) }
+    }
+  }
+
   // Resume the session (and, for branch-like methods, its parent) on THIS socket before a
   // method that needs an authority subscription here. Returns the params to send: a session
   // named by a transcript segment is addressed by the owner id its resume returned.
@@ -1351,6 +1360,9 @@ export class HermesGateway extends JsonRpcGatewayClient {
         if (typeof id === 'string') {
           this.deliveredPrompts.delete(id)
         }
+      } else if ((event.type as string) === 'session.updated' && event.session_id &&
+          (event.payload as { archived?: unknown } | undefined)?.archived === true) {
+        this.forgetAttachment(event.session_id, this.eventRoutes.get(event))
       }
     })
   }

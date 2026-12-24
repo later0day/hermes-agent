@@ -50,7 +50,7 @@ export function canonicalPromptParams(kind: unknown, sessionId: string, prompt: 
   }
 
   const approval = { session_id: sessionId, request_id: prompt.prompt_id, command: prompt.command, description: prompt.description, choices,
-    allow_permanent: choices.includes('always'), edit: prompt.edit, why: prompt.why, effect: prompt.effect,
+    allow_permanent: choices.includes('always'), edit: prompt.edit, kind: prompt.approval_kind, jobs: prompt.jobs, why: prompt.why, effect: prompt.effect,
     ...(typeof prompt.runs_on === 'string' ? { runs_on: prompt.runs_on } : {}),
     ...(prompt.boundary && typeof prompt.boundary === 'object' ? { boundary: prompt.boundary } : {}) }
 
@@ -490,8 +490,11 @@ export class CanonicalDesktopProtocol {
     if (method === 'session.resume' && 'lazy' in params) {
       const { lazy: _lazy, ...resume } = params
 
-      return { ...resume, omit_messages: false }
+      return { ...resume, source: 'desktop', omit_messages: false }
     }
+
+    // The owner adds the REST history's display fields to the transcript of a resume that names Desktop.
+    if (method === 'session.resume' && !params.omit_messages) { return { ...params, source: 'desktop' } }
 
     if (method === 'session.interrupt' || method === 'session.redirect' || method === 'session.steer') {
       const generation = params.execution_generation ?? this.generations.get(canonicalSessionKey(params.session_id, params.profile))
@@ -645,8 +648,11 @@ export class CanonicalDesktopProtocol {
       params.choice === 'deny' && typeof params.reason === 'string' && params.reason.trim()
       ? { reason: params.reason.trim() }
       : {}
+    // Only a prompt that lists its jobs takes `include`: the gateway refuses any other extra field.
+    const include = method === 'approval.respond' && Array.isArray(prompt.jobs) && Array.isArray(params.include)
+      ? { include: params.include } : {}
 
-    return { session_id: sessionId, execution_generation: prompt.execution_generation, prompt_id: id, [field]: params[field], ...reason }
+    return { session_id: sessionId, execution_generation: prompt.execution_generation, prompt_id: id, [field]: params[field], ...reason, ...include }
   }
 
   private prepareUnknownTurn(method: string, params: Record<string, unknown>): Record<string, unknown> {

@@ -41,6 +41,8 @@ export interface SkillEditorDialogProps {
   open: boolean;
   /** Skill name to edit, or null for create mode. */
   editName: string | null;
+  /** Unambiguous skill directory path from GET /api/skills when editing. */
+  editPath?: string;
   /** Profile to scope reads/writes to ("" = the dashboard's own profile). */
   profile?: string;
   onClose: () => void;
@@ -51,6 +53,7 @@ export interface SkillEditorDialogProps {
 export function SkillEditorDialog({
   open,
   editName,
+  editPath,
   profile,
   onClose,
   onSaved,
@@ -63,8 +66,9 @@ export function SkillEditorDialog({
       <DialogContent className="max-w-3xl">
         {open && (
           <EditorBody
-            key={editName ?? "__create__"}
+            key={editPath ?? editName ?? "__create__"}
             editName={editName}
+            editPath={editPath}
             profile={profile}
             onClose={onClose}
             onSaved={onSaved}
@@ -77,6 +81,7 @@ export function SkillEditorDialog({
 
 function EditorBody({
   editName,
+  editPath,
   profile,
   onClose,
   onSaved,
@@ -95,14 +100,14 @@ function EditorBody({
     if (!editName) return;
     let cancelled = false;
     api
-      .getSkillContent(editName, profile || undefined)
+      .getSkillContent(editName, profile || undefined, editPath)
       .then((res) => !cancelled && setContent(res.content))
       .catch((e) => !cancelled && setError(errorMessage(e)))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [editName, profile]);
+  }, [editName, editPath, profile]);
 
   const handleSave = async () => {
     setError(null);
@@ -117,7 +122,12 @@ function EditorBody({
     setSaving(true);
     try {
       if (isEdit) {
-        await api.updateSkillContent(editName, content, profile || undefined);
+        await api.updateSkillContent(
+          editName,
+          content,
+          profile || undefined,
+          editPath,
+        );
         onSaved(editName);
       } else {
         const trimmed = name.trim();

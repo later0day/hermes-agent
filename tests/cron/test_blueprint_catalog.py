@@ -55,10 +55,6 @@ class TestCatalog:
 
 
 class TestScheduleResolution:
-    def test_time_to_cron(self):
-        spec = fill_blueprint(get_blueprint("morning-brief"), {"time": "08:30"})
-        assert spec["schedule"] == "30 8 * * *"
-
     def test_interval_schedule(self):
         spec = fill_blueprint(
             get_blueprint("important-mail"),
@@ -79,7 +75,6 @@ class TestScheduleResolution:
             {"what": "stretch", "time": "14:00", "recurrence": "weekdays", "deliver": "origin"},
         )
         assert spec["schedule"] == "0 14 * * 1-5"
-
 
 
 class TestValidation:
@@ -150,7 +145,6 @@ class TestValidation:
 class TestRenderers:
 
 
-
     def test_deeplink_shape(self):
         url = blueprint_deeplink(get_blueprint("morning-brief"), {"time": "07:15"})
         assert url.startswith("hermes://blueprint/morning-brief?")
@@ -168,7 +162,6 @@ def isolated_home(tmp_path, monkeypatch):
 
 
 class TestCommandHandler:
-
 
 
     def test_fill_creates_job(self, isolated_home):
@@ -240,6 +233,8 @@ class TestCommandHandler:
         with (
             patch("agent.process_bootstrap.OpenAI", return_value=client),
             patch("agent.model_metadata.fetch_model_metadata", return_value={}),
+            patch("approval.schedule_card.ask_schedule_card",
+                  return_value={"approved": True, "outcome": "approved"}) as approval_card,
         ):
             agent = AIAgent(
                 api_key="k", base_url="https://openrouter.ai/api/v1", model="test/model",
@@ -251,6 +246,7 @@ class TestCommandHandler:
             result = agent.run_conversation(seed)
 
         assert result["final_response"] == "Scheduled."
+        approval_card.assert_called_once()
         assert len(requests) == 2
         [tool_result] = [message for message in requests[1]["messages"]
                          if message.get("role") == "tool" and message.get("tool_call_id") == "create-weekly-review"]

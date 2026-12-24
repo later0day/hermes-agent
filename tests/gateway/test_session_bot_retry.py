@@ -48,7 +48,7 @@ async def bot(tmp_path, monkeypatch):
             return 'pong'
         result = dict(error) if isinstance(error, dict) else {'error': error}
         authority.pending_results[row['admission_id']] = {
-            'result': {'final_response': '', 'messages': [], 'failed': True, **result}, 'usage': {}}
+            'result': {'final_response': '', 'messages': [], 'failed': True, 'context_length': 1000, **result}, 'usage': {}}
         return ''
 
     monkeypatch.setattr('gateway.session_finite.execute_finite_admission', execute)
@@ -175,6 +175,18 @@ async def test_compression_exhaustion_never_replays_the_oversized_dm_into_the_fr
     await recover_bot_deliveries(bot.authority)
     await _settle_quietly(bot)
     assert [row['request_id'] for row in _admissions(bot)] == ['bot:' + KEY]
+
+
+@pytest.mark.asyncio
+async def test_a_message_larger_than_the_window_is_never_retried(bot):
+    from gateway.session_bot import deliver, recover_bot_deliveries
+    bot.errors[:] = ['maximum context length exceeded']
+    await deliver(bot.connection, dict(id=KEY, profile='default', message='x' * 8000))
+    receipt = await _settled(bot, 1)
+    await recover_bot_deliveries(bot.authority)
+    await _settle_quietly(bot)
+    assert (receipt['status'], receipt['reason']) == ('failed', 'context_overflow'), receipt
+    assert len(_admissions(bot)) == 1
 
 
 @pytest.mark.asyncio

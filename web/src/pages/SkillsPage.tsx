@@ -137,6 +137,23 @@ function toolsetIcon(
   return Wrench;
 }
 
+function skillKey(skill: SkillInfo): string {
+  return skill.path ?? skill.name;
+}
+
+function skillEditorProps(target: { name: string; path?: string } | null) {
+  return { editName: target?.name ?? null, editPath: target?.path };
+}
+
+function matchesSkillQuery(skill: SkillInfo, lowerQuery: string): boolean {
+  return (
+    skill.name.toLowerCase().includes(lowerQuery) ||
+    skill.description.toLowerCase().includes(lowerQuery) ||
+    (skill.revoked ?? "").toLowerCase().includes(lowerQuery) ||
+    (skill.category ?? "").toLowerCase().includes(lowerQuery)
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
@@ -157,7 +174,7 @@ export default function SkillsPage() {
   const [configToolset, setConfigToolset] = useState<ToolsetInfo | null>(null);
   // Skill editor dialog: open + which skill is being edited (null = create).
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editorSkill, setEditorSkill] = useState<string | null>(null);
+  const [editorTarget, setEditorTarget] = useState<{ name: string; path?: string } | null>(null);
   const { toast, showToast } = useToast();
   const { t } = useI18n();
   const s = useSkillsText();
@@ -198,14 +215,11 @@ export default function SkillsPage() {
 
   /* ---- Toggle skill ---- */
   const handleToggleSkill = async (skill: SkillInfo) => {
-    setTogglingSkills((prev) => new Set(prev).add(skill.name));
+    const key = skillKey(skill);
+    setTogglingSkills((prev) => new Set(prev).add(key));
     try {
-      await api.toggleSkill(skill.name, !skill.enabled, selectedProfile || undefined);
-      setSkills((prev) =>
-        prev.map((s) =>
-          s.name === skill.name ? { ...s, enabled: !s.enabled } : s,
-        ),
-      );
+      await api.toggleSkill(skill.name, !skill.enabled, selectedProfile || undefined, skill.path);
+      setSkills((prev) => prev.map((s) => (skillKey(s) === key ? { ...s, enabled: !s.enabled } : s)));
       showToast(
         `${skill.name} ${skill.enabled ? t.common.disabled : t.common.enabled}`,
         "success",
@@ -215,7 +229,7 @@ export default function SkillsPage() {
     } finally {
       setTogglingSkills((prev) => {
         const next = new Set(prev);
-        next.delete(skill.name);
+        next.delete(key);
         return next;
       });
     }
@@ -234,7 +248,7 @@ export default function SkillsPage() {
   const uninstall = useSkillUninstall(selectedProfile, setSkills, showToast);
   /* ---- Skill editor (create / edit SKILL.md) ---- */
   const openCreateEditor = useCallback(() => {
-    setEditorSkill(null);
+    setEditorTarget(null);
     setEditorOpen(true);
   }, []);
   // ── "Learn a skill" panel ──────────────────────────────────────────────
@@ -270,8 +284,8 @@ export default function SkillsPage() {
       : "/chat";
     navigate(target, { state: learnState });
   }, [learnDir, learnUrl, learnText, navigate, selectedProfile]);
-  const openEditEditor = useCallback((skillName: string) => {
-    setEditorSkill(skillName);
+  const openEditEditor = useCallback((skill: SkillInfo) => {
+    setEditorTarget({ name: skill.name, path: skill.path });
     setEditorOpen(true);
   }, []);
   const handleEditorSaved = useCallback(
@@ -293,12 +307,7 @@ export default function SkillsPage() {
 
   const searchMatchedSkills = useMemo(() => {
     if (!isSearching) return [];
-    return skills.filter(
-      (s) =>
-        s.name.toLowerCase().includes(lowerSearch) ||
-        s.description.toLowerCase().includes(lowerSearch) ||
-        (s.category ?? "").toLowerCase().includes(lowerSearch),
-    );
+    return skills.filter((s) => matchesSkillQuery(s, lowerSearch));
   }, [skills, isSearching, lowerSearch]);
 
   const activeSkills = useMemo(() => {
@@ -529,11 +538,11 @@ export default function SkillsPage() {
                   <div className="grid gap-1">
                     {searchMatchedSkills.map((skill) => (
                       <SkillRow
-                        key={skill.name}
+                        key={skillKey(skill)}
                         skill={skill}
-                        toggling={togglingSkills.has(skill.name)}
+                        toggling={togglingSkills.has(skillKey(skill))}
                         onToggle={() => handleToggleSkill(skill)}
-                        onEdit={() => openEditEditor(skill.name)}
+                        onEdit={() => openEditEditor(skill)}
                         onDelete={uninstall.onDeleteFor(skill)}
                         noDescriptionLabel={t.skills.noDescription}
                       />
@@ -604,11 +613,11 @@ export default function SkillsPage() {
                   <div className="grid gap-1">
                     {activeSkills.map((skill) => (
                       <SkillRow
-                        key={skill.name}
+                        key={skillKey(skill)}
                         skill={skill}
-                        toggling={togglingSkills.has(skill.name)}
+                        toggling={togglingSkills.has(skillKey(skill))}
                         onToggle={() => handleToggleSkill(skill)}
-                        onEdit={() => openEditEditor(skill.name)}
+                        onEdit={() => openEditEditor(skill)}
                         onDelete={uninstall.onDeleteFor(skill)}
                         noDescriptionLabel={t.skills.noDescription}
                       />
@@ -716,7 +725,7 @@ export default function SkillsPage() {
       )}
       <SkillEditorDialog
         open={editorOpen}
-        editName={editorSkill}
+        {...skillEditorProps(editorTarget)}
         profile={selectedProfile || undefined}
         onClose={() => setEditorOpen(false)}
         onSaved={handleEditorSaved}
@@ -808,8 +817,15 @@ function SkillRow({
             {skill.name}
           </span>
         </div>
-        <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
-          {skill.description || noDescriptionLabel}
+        <p
+          className={cn(
+            "text-xs leading-relaxed",
+            skill.revoked
+              ? "text-destructive wrap-break-word"
+              : "text-muted-foreground line-clamp-2",
+          )}
+        >
+          {skill.revoked || skill.description || noDescriptionLabel}
         </p>
       </div>
       <Button

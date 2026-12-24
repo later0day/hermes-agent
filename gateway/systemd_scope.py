@@ -75,10 +75,12 @@ def _memory_overrides() -> list[int]:
     """Valid ``TERMINAL_LOCAL_MEMORY_MAX_MB`` limits in bytes: the process environment's, and the
     active profile's ``.env`` value, which a multiplexed gateway keeps out of ``os.environ``."""
     from agent.secret_scope import current_secret_scope
+    from terminal_backends.terminal_scope import get_terminal_scope
 
     name = "TERMINAL_LOCAL_MEMORY_MAX_MB"
     limits: list[int] = []
-    for raw in {os.getenv(name) or "", (current_secret_scope() or {}).get(name) or ""}:
+    for raw in {os.getenv(name) or "", (current_secret_scope() or {}).get(name) or "",
+                (get_terminal_scope() or {}).get(name) or ""}:
         value = raw.strip()
         if not value:
             continue

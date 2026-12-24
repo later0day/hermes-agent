@@ -16,7 +16,7 @@ import { type ChatMessage, rearmRunningToolTail, toChatMessages } from '@/lib/ch
 import type { SessionMessage, SessionMessagesResponse, SessionResumeResult } from '@/types/hermes'
 
 import { reconcilePersistedLiveTurn } from './persisted-live-turn'
-import { prefetchServesResume } from './resume-barrier-reread'
+import { isEmptyAuthoritativeSnapshot, prefetchServesResume } from './resume-barrier-reread'
 import type { ResumeAttemptOptions } from './resume-latches'
 import { turnSettledSince } from './settled-turns'
 import {
@@ -46,6 +46,7 @@ export function liveTurnSettledDuringResume(
 interface ResumeTranscriptReconcileOptions {
   currentMessages: ChatMessage[]
   localSnapshot: ChatMessage[]
+  snapshotBaseline?: ChatMessage[]
   options?: Pick<ResumeAttemptOptions, 'authoritativeSnapshot'>
   prefetchApplied: boolean
   prefetchedStoredSessionId: string | null
@@ -63,6 +64,7 @@ interface ResumeTranscriptReconcileOptions {
 export function reconcileResumedTranscript({
   currentMessages,
   localSnapshot,
+  snapshotBaseline = localSnapshot,
   options,
   prefetchApplied,
   prefetchedStoredSessionId,
@@ -89,7 +91,7 @@ export function reconcileResumedTranscript({
   const preferredMessages = (() => {
     // A reply the live stream settled during the RPC is newer than this snapshot (resume-reconcile.ts).
     if (
-      (options?.authoritativeSnapshot && resumed.messages.length === 0 && !hasLiveProjection) ||
+      isEmptyAuthoritativeSnapshot(options?.authoritativeSnapshot, prefetchApplied, resumed.messages.length) ||
       liveTurnSettledDuringResume(resumed, resumeStartedAt, resumedSameSelectedSession)
     ) {
       return currentMessages
@@ -121,7 +123,7 @@ export function reconcileResumedTranscript({
 
         const withConcurrentChanges = overlayConcurrentMessageChanges(
           resumedMessages,
-          localSnapshot,
+          snapshotBaseline,
           currentMessages
         )
 
@@ -131,7 +133,7 @@ export function reconcileResumedTranscript({
       }
 
       if (!hasLiveProjection) {
-        return localSnapshot
+        return overlayConcurrentMessageChanges(localSnapshot, snapshotBaseline, currentMessages)
       }
     }
 

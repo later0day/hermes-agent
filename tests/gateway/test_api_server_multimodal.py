@@ -16,7 +16,6 @@ from aiohttp.test_utils import TestClient, TestServer
 from gateway.config import PlatformConfig
 from gateway.platforms.api_server import (
     APIServerAdapter,
-    MAX_NORMALIZED_TEXT_LENGTH,
     _content_has_visible_payload,
     _normalize_multimodal_content,
     _session_chat_user_message,
@@ -44,15 +43,15 @@ class TestNormalizeMultimodalContent:
         assert _normalize_multimodal_content(content) == "hello"
 
     def test_session_chat_preserves_long_strings_and_text_parts(self):
-        text = "界" * (MAX_NORMALIZED_TEXT_LENGTH + 17)
+        text = "界" * 200_017
         for content in (text, [{"type": "text", "text": text}]):
             normalized, error = _session_chat_user_message({"message": content})
             assert error is None
             assert normalized == text
 
-    def test_openai_normalization_retains_its_existing_text_limit(self):
-        text = "x" * (MAX_NORMALIZED_TEXT_LENGTH + 1)
-        assert len(_normalize_multimodal_content(text)) == MAX_NORMALIZED_TEXT_LENGTH
+    def test_openai_normalization_preserves_long_text_within_the_request_bound(self):
+        text = "x" * 200_001
+        assert _normalize_multimodal_content(text) == text
 
 
 class TestContentHasVisiblePayload:
