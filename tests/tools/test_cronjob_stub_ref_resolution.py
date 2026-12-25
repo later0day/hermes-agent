@@ -50,7 +50,7 @@ def test_update_reports_an_ambiguous_job_name(store):
     assert cron_jobs.get_job(second["id"])["prompt"] == "second"
 
 
-def test_list_filters_disabled_jobs_unless_requested(store):
+def test_list_keeps_paused_jobs_visible(store):
     active = _create(name="active")
     paused = _create(name="paused", paused=True)
 
@@ -58,7 +58,7 @@ def test_list_filters_disabled_jobs_unless_requested(store):
     everything = json.loads(cronjob(action="list", include_disabled=True))
 
     assert visible["success"] is True
-    assert {job["job_id"] for job in visible["jobs"]} == {active["id"]}
+    assert {job["job_id"] for job in visible["jobs"]} == {active["id"], paused["id"]}
     assert everything["success"] is True
     assert {job["job_id"] for job in everything["jobs"]} == {active["id"], paused["id"]}
 

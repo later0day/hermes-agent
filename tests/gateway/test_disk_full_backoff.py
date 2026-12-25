@@ -47,7 +47,8 @@ async def test_recover_failed_settlement_backs_off_to_the_cap_and_warns_once(mon
                         lambda authority, operation: operation)
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER):
-        assert await recovery.recover_failed_settlement(object(), {"admission_id": "a-1"}) == "stamped"
+        owner = SimpleNamespace(persistence=SimpleNamespace(aio=SimpleNamespace(run=loop.to_thread)))
+        assert await recovery.recover_failed_settlement(owner, {"admission_id": "a-1"}) == "stamped"
 
     assert loop.sleeps == [2.0, 4.0, 8.0, 16.0, 30.0], "the disk-full wait must double up to its cap"
     warnings = [record for record in caplog.records if record.levelno == logging.WARNING]

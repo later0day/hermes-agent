@@ -72,7 +72,8 @@ def system_service_gateway(tmp_path, short_dir, monkeypatch):
 
 
 def _owner():
-    return SimpleNamespace(profile_id='profile', pending_results={}, pending_stops={})
+    return SimpleNamespace(profile_id='profile', pending_results={}, pending_stops={},
+                           runner=SimpleNamespace(_run_in_executor_with_context=asyncio.to_thread))
 
 
 @pytest.mark.platforms('linux')
@@ -197,7 +198,8 @@ def _run_managed_turn(tmp_path, monkeypatch, profile='owned'):
     db = open_persistence(profile_scope(home=tmp_path))
     seed_session(db, 's', 'test')
     runner = SimpleNamespace(_draining=False, _cached_agent_for=lambda route: None,
-                             _adapter_for_source=lambda source: None)
+                             _adapter_for_source=lambda source: None,
+                             _run_in_executor_with_context=asyncio.to_thread)
     authority = SessionAuthority(runner, profile_id=profile, instance_id='i',
                                  epoch=db.runtime.begin_epoch(instance_id='i'), persistence=storage_handle(tmp_path))
     authority.sessions['s'] = LiveSession(SimpleNamespace(platform=None, user_id='human', chat_id='c'), 'route')
@@ -475,7 +477,8 @@ out.flush()
     controls = SimpleNamespace(snapshot=lambda *_: None)
     live = SimpleNamespace(controls=controls, event_stream=SimpleNamespace(lock=threading.Lock()))
     authority = SimpleNamespace(executing={'s': 1}, sessions={'s': live}, pending_results={},
-                                persistence=None, physical_target=lambda ref: ref.session_id)
+                                persistence=None, physical_target=lambda ref: ref.session_id,
+                                runner=SimpleNamespace(_run_in_executor_with_context=asyncio.to_thread))
     ref = SimpleNamespace(session_id='s')
     row = {'generation': 1, 'admission_id': 'a', 'payload': payload}
     scope = {'session_id': 's', 'execution_id': 'e'}
@@ -487,7 +490,7 @@ out.flush()
     monkeypatch.setattr(managed, '_finalize_managed_refusal', finalized)
     try:
         response = asyncio.run(managed._pump(authority, ref, row, worker, child, scope))
-        assert child.returncode == 0
+        assert child.wait(timeout=10) == 0
         return response, authority.pending_results['a']['result']
     finally:
         if child.poll() is None:

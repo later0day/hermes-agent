@@ -20,13 +20,16 @@ def test_approval_deny_reason_reaches_the_agent(rpc_server, monkeypatch):
     calls = []
     monkeypatch.setattr(approval, "resolve_gateway_approval",
                         lambda key, choice, **kwargs: calls.append(kwargs.get("reason")) or 1)
+    monkeypatch.setattr(approval, "list_gateway_approvals",
+                        lambda key: [{"request_id": "req-1", "kind": "access"}])
     server.handle_request({"id": "r4", "method": "approval.respond", "params": {
         "session_id": "ui-1", "request_id": "req-1", "choice": "deny", "reason": "not that folder"}})
 
     sent = {}
     monkeypatch.setattr(server_requests, "send_async", lambda kind, sid, payload, cb: sent.setdefault("cb", cb) and None)
     monkeypatch.setattr(approval, "register_gateway_settle", lambda *a: True)
-    server._emit_approval_request("ui-1", {"request_id": "req-2", "command": "x", "description": ""})
+    server._emit_approval_request("ui-1", {"request_id": "req-2", "command": "x", "description": "",
+                                         "kind": "network"})
     sent["cb"]({"choice": "deny", "reason": "not that site"})
     sent["cb"]({"choice": "once"})
     assert calls == ["not that folder", "not that site", None]

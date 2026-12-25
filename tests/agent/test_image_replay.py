@@ -18,6 +18,19 @@ _PNG = bytes.fromhex(
     "53de0000000c4944415408d763f8cfc0f00f00050201ff2ecf3ca10000000049454e44ae426082")
 
 
+@pytest.mark.parametrize("kind", [{"slug": "full-time"}, ["text", None], None, 7])
+def test_untyped_plugin_parts_do_not_break_media_accounting(kind):
+    from agent.context_compressor import _content_length_for_budget
+    from agent.image_replay import native_image_handles
+    from agent.media_input import _is_audio_part
+
+    part = {"type": kind, "text": "plugin payload"}
+    assert _content_length_for_budget([part]) == len(part["text"])
+    assert native_image_handles([part]) == []
+    assert not _is_audio_part(part)
+    assert part == {"type": kind, "text": "plugin payload"}
+
+
 class _Agent:
     api_mode = "chat_completions"
     provider, model = "custom", "fake-vision"

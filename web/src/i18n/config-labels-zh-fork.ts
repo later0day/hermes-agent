@@ -371,7 +371,6 @@ export const ZH_CONFIG_LEAVES: Record<string, string> = {
   fallback_providers: "降级提供方",
   fast_auto_seconds: "快速自动模式时长（秒）",
   fields: "字段",
-  file_mutation_verifier: "文件变更校验",
   file_read_max_chars: "文件读取最大字符数",
   final_response_markdown: "最终回复 Markdown",
   first_lines: "开头行数",

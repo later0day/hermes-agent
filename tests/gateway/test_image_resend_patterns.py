@@ -245,7 +245,7 @@ async def test_preagent_resend_clears_prepared_env_without_starting_an_agent(mon
         hooks=SimpleNamespace(emit=emit),
     )
     monkeypatch.setattr(setup_guard, "answer_recent_image_resend", resend)
-    setup, reply = await setup_guard.run_preagent_setup(runner, object(), source, "quick", 1)
+    setup, reply = await setup_guard.run_preagent_setup(runner, SimpleNamespace(), source, "quick", 1)
     assert (setup, reply) == (None, None)
     assert cleared == [["env-token"]]
     assert emitted == []

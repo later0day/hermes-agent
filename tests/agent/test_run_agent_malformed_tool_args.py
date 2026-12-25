@@ -76,10 +76,12 @@ class TestMalformedToolArguments:
         assert result["completed"] is True
         dispatch.assert_called_once()
 
-    def test_valid_tool_round_resets_the_malformed_argument_budget(self, agent):
+    @pytest.mark.parametrize("next_query, dispatch_count", [("x", 1), ("different", 2)])
+    def test_valid_tool_round_resets_the_malformed_argument_budget(self, agent, next_query, dispatch_count):
         # Two recovery rounds, a valid call, then two more: 4 rounds in one turn, never 3 in a row.
         bad, good = self._tool_response("[1]"), self._tool_response('{"query": "x"}')
+        next_good = self._tool_response('{"query": "' + next_query + '"}')
         done = _mock_response(content="Done", finish_reason="stop")
-        result, dispatch = self._run_with_responses(agent, [bad] * 6 + [good] + [bad] * 6 + [good, done])
+        result, dispatch = self._run_with_responses(agent, [bad] * 6 + [good] + [bad] * 6 + [next_good, done])
         assert result["final_response"] == "Done"
-        assert dispatch.call_count == 2
+        assert dispatch.call_count == dispatch_count

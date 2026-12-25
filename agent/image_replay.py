@@ -126,7 +126,7 @@ def native_image_handles(content: list) -> list[tuple[int, int, str]]:
     for index, part in enumerate(content):
         if not isinstance(part, dict):
             continue
-        if part.get('type') in _IMAGE_PART_TYPES:
+        if isinstance(part.get('type'), str) and part['type'] in _IMAGE_PART_TYPES:
             slots.append(True)
             continue
         text = part.get('text')
@@ -405,7 +405,8 @@ def _holds_live_clip(content: Any, takes: dict[str, bool]) -> bool:
     from agent.transports.video_read import _real_group_path
 
     return isinstance(content, list) and any(
-        (takes["audio"] and isinstance(part, dict) and part.get("type") in AUDIO_PART_TYPES)
+        (takes["audio"] and isinstance(part, dict) and isinstance(part.get("type"), str)
+         and part["type"] in AUDIO_PART_TYPES)
         or (takes["video"] and _real_group_path(content, i)) for i, part in enumerate(content))
 
 
@@ -480,6 +481,8 @@ def _find_parts(content: list, parts: list[dict[str, Any]]) -> Optional[int]:
     """Where *parts* sit in *content*. Frames match by type alone: an earlier recovery may have shrunk them."""
     def key(part: Any) -> Any:
         kind = part.get("type") if isinstance(part, dict) else None
+        if not isinstance(kind, str):
+            return None
         return kind if kind in _IMAGE_PART_TYPES else (kind, part.get("text"), part.get("input_audio")) if kind else None
 
     want = [key(p) for p in parts]

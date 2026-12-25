@@ -544,7 +544,7 @@ async def test_idle_http_reservation_before_request_body():
     from gateway.platforms.api_server import _admit_api_agent_request
     from gateway.session_controls import _stopping
 
-    runner = SimpleNamespace(_running=True)
+    runner = SimpleNamespace(_running=True, _persist_active_agents=lambda: None)
     adapter = SimpleNamespace(gateway_runner=runner, _pending_agent_requests=0,
                               _check_auth=lambda _: 'denied', _draining_response=lambda: None)
     request = SimpleNamespace(path='/v1/responses')

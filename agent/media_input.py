@@ -511,7 +511,7 @@ def _part_text(part: Any) -> Optional[str]:
 
 
 def _is_audio_part(part: Any) -> bool:
-    return isinstance(part, dict) and part.get("type") in AUDIO_PART_TYPES
+    return isinstance(part, dict) and isinstance(part.get("type"), str) and part["type"] in AUDIO_PART_TYPES
 
 
 def video_group_path(part: Any) -> Optional[str]:

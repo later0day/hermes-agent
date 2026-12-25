@@ -130,7 +130,7 @@ def test_rejected_background_child_stops_with_parent(
     registry_state, monkeypatch, tmp_path, rejection, stop_timing, stop_kind,
 ):
     # Durable dispatch I/O is unrelated to cancellation ownership and can delay admission under load.
-    monkeypatch.setattr(async_delegation, "_persist_dispatch", lambda _record: None)
+    monkeypatch.setattr(async_delegation, "_persist_dispatch", lambda *_records: None)
     parent, child = _Parent(), _ControlledChild()
     background_child = pending_child = None
     if rejection == "partial_schedule_failure":

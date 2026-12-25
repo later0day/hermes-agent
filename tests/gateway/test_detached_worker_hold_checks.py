@@ -30,7 +30,8 @@ from tests.waiting import async_wait_until
 
 
 def _authority(persistence, holds):
-    return SimpleNamespace(retiring=False, runner=SimpleNamespace(_draining=False), epoch=2, persistence=persistence,
+    return SimpleNamespace(retiring=False, runner=SimpleNamespace(
+                               _draining=False, _run_in_executor_with_context=asyncio.to_thread), epoch=2, persistence=persistence,
                            detached_hold_slots=holds, _detached_hold_checks={}, detached_resume_slots={})
 
 
@@ -487,7 +488,8 @@ async def test_a_stop_accepted_while_the_hold_is_written_is_stored_before_it_is_
     sessions = SessionStore(tmp_path / 'sessions', GatewayConfig())
     db = sessions.persistence
     runner = SimpleNamespace(_session_db=db, session_store=sessions, _draining=False, _handle_message=None,
-                             _adapter_for_source=lambda source: None, _cached_agent_for=lambda key: None)
+                             _adapter_for_source=lambda source: None, _cached_agent_for=lambda key: None,
+                             _run_in_executor_with_context=asyncio.to_thread)
     try:
         seed_session(db, 's', 'telegram')
         owner = await initialize_session_authority(runner, profile_id='p', instance_id='owner')

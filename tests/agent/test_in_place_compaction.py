@@ -277,10 +277,11 @@ class TestInPlaceAntiGrowthGuard:
 
     @pytest.mark.parametrize("force", [False, True])
     @pytest.mark.parametrize("in_place", [True, False])
-    def test_unmeasurable_candidate_is_a_failed_attempt(self, tmp_path, in_place, force):
+    def test_unmeasurable_candidate_is_a_failed_attempt(self, tmp_path, monkeypatch, in_place, force):
         """An engine row the size estimator cannot read keeps the conversation and arms the cooldown;
         raising instead would end the turn and retry the same summary on the next one."""
         from agent.agent_init_session import agent_interface
+        from agent import conversation_compression
         from agent.conversation_compression import compress_context
 
         db = storage_handle(tmp_path)
@@ -291,6 +292,14 @@ class TestInPlaceAntiGrowthGuard:
         agent_interface(agent).sessions.update_system_prompt(sid, before)
         malformed = [{"role": "user", "content": [{"type": ["text"], "text": "bad part"}]}]
         agent.context_compressor.compress = lambda *a, **k: malformed
+        estimate = conversation_compression.estimate_messages_tokens_rough
+
+        def estimate_candidate(candidate):
+            if candidate == malformed:
+                raise TypeError("engine candidate cannot be measured")
+            return estimate(candidate)
+
+        monkeypatch.setattr(conversation_compression, "estimate_messages_tokens_rough", estimate_candidate)
 
         messages = [{"role": "user", "content": f"msg {i}"} for i in range(8)]
         original = [dict(m) for m in messages]

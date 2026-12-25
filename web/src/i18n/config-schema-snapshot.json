@@ -402,7 +402,6 @@
   "display.compact": "display",
   "display.credits_notices": "display",
   "display.ephemeral_system_ttl": "display",
-  "display.file_mutation_verifier": "display",
   "display.final_response_markdown": "display",
   "display.focus_saved_tool_progress": "display",
   "display.focus_view": "display",

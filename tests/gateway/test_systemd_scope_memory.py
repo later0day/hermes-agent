@@ -19,9 +19,12 @@ def test_worker_limit_scales_with_ram_and_respects_enclosing_limits(monkeypatch)
     """The bound follows the host, never drops below the old one, and yields to a finite limit on
     any ancestor cgroup and to a limit the user set, in a multiplexed profile's ``.env`` too."""
     files: dict[str, str] = {}
+    original_read_text = Path.read_text
 
     def read_text(self, *_args, **_kwargs):
         if str(self) not in files:
+            if not str(self).startswith(("/proc/", "/sys/fs/cgroup/")):
+                return original_read_text(self, *_args, **_kwargs)
             raise OSError("unreadable")
         return files[str(self)]
 

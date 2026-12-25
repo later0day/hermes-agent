@@ -248,8 +248,9 @@ def _runner(adapter):
     """Just the state the retire path reads; the retire logic under test is the real mixin's (the
     named-profile reconcile included: it is the platform reconcile's subclass)."""
     from gateway.run_profile_reconcile import GatewayProfileReconcileMixin
+    from gateway.run_adapters_recovery import GatewaySecondaryReconnectMixin
 
-    class _Runner(_RunnerState, GatewayProfileReconcileMixin):
+    class _Runner(_RunnerState, GatewayProfileReconcileMixin, GatewaySecondaryReconnectMixin):
         pass
 
     return _Runner(adapter)
@@ -268,6 +269,9 @@ class _RunnerState:
 
     def _snapshot_running_agents(self):
         return dict(self.turns)
+
+    def _adapter_claims(self, platform, adapter):
+        return None, None
 
     def _get_cached_session_source(self, key):
         return self.sources.get(key)
@@ -302,7 +306,7 @@ async def test_hot_start_retires_orphaned_previews_only_for_published_adapters(m
     runner._multiplex_on = lambda: False
     runner._primary_claim_refused = lambda _platform, _adapter: False
 
-    async def prepare(_platform, _config, _build_print):
+    async def prepare(_platform, _config, _build_print, *, deps_verdicts=None):
         return adapter
 
     async def connect(_pending):

@@ -61,13 +61,13 @@ def video_marker(reason: str, path: str) -> dict[str, str]:
 
 
 def _is_audio(part: Any) -> bool:
-    return isinstance(part, dict) and part.get("type") in AUDIO_PART_TYPES
+    return isinstance(part, dict) and isinstance(part.get("type"), str) and part["type"] in AUDIO_PART_TYPES
 
 
 def _text(part: Any) -> Optional[str]:
     if isinstance(part, str):
         return part
-    if isinstance(part, dict) and part.get("type") in _TEXT_TYPES:
+    if isinstance(part, dict) and isinstance(part.get("type"), str) and part["type"] in _TEXT_TYPES:
         return str(part.get("text") or "")
     return None
 
@@ -208,7 +208,8 @@ def collapse_video_groups(api_messages: list, reason: str, only: Optional[Iterab
             elif _text(part) is not None:
                 group = False
                 new_parts.append(part)
-            elif not (group and (_is_audio(part) or (isinstance(part, dict) and part.get("type") in _IMAGE_TYPES))):
+            elif not (group and (_is_audio(part) or (isinstance(part, dict) and isinstance(part.get("type"), str)
+                                                   and part["type"] in _IMAGE_TYPES))):
                 new_parts.append(part)
         if len(new_parts) != len(parts):
             out[i] = _with_parts(msg, new_parts)
@@ -292,7 +293,8 @@ def strip_stale_audio_and_video(messages: list, spared: range = range(0)) -> lis
     replaced by markers (one per clip / per video, never one per frame). Input never mutated."""
     def _has_media(msg: Any) -> bool:
         return any(_is_audio(p) or video_group_path(p) is not None
-                   or (isinstance(p, dict) and p.get("type") in _IMAGE_TYPES) for p in (_parts(msg) or ()))
+                   or (isinstance(p, dict) and isinstance(p.get("type"), str)
+                       and p["type"] in _IMAGE_TYPES) for p in (_parts(msg) or ()))
 
     anchor = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user" and _has_media(m)),
                  default=-1)
