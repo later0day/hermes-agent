@@ -189,7 +189,7 @@ ACTIVITY_FRAME = {'type': 'activity'}
 # stripped on one side and refused on the other.
 APPROVAL_FRAME_FIELDS = frozenset({'request_id', 'command', 'description', 'allow_session', 'allow_permanent',
                                    'smart_denied', 'edit', 'runs_on', 'boundary', 'why', 'effect',
-                                   'kind', 'path', 'access', 'host', 'label', 'risk', 'jobs'})
+                                   'kind', 'path', 'access', 'host', 'label', 'risk', 'jobs', 'optional'})
 
 
 def activity_interval(wedge_timeout):
@@ -386,7 +386,9 @@ class WorkerControls:
     def approval(self, data):
         from approval.gate import observe_gateway_settle
         prompt_id = data['request_id']
-        self.channel.send('approval', data={k: v for k, v in data.items() if k in APPROVAL_FRAME_FIELDS})
+        from approval.schedule_card import is_optional_card
+        frame = {k: v for k, v in data.items() if k in APPROVAL_FRAME_FIELDS}
+        self.channel.send('approval', data={**frame, **({'optional': True} if is_optional_card(data) else {})})
 
         def settled(_reason):
             self.channel.send('prompt_settled', prompt_id=prompt_id)

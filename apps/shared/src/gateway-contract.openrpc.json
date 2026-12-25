@@ -10967,6 +10967,18 @@
             "default": null,
             "title": "Risk"
           },
+          "optional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Optional"
+          },
           "edit": {
             "anyOf": [
               {

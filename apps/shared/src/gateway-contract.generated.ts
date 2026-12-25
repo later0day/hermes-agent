@@ -5862,6 +5862,7 @@ export interface CanonicalPendingPrompt {
   host?: string | null
   label?: string | null
   risk?: string | null
+  optional?: boolean | null
   edit?: Record<string, unknown> | null
   jobs?: ApprovalJob[] | null
   question?: string | null

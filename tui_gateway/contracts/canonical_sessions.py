@@ -138,6 +138,8 @@ class CanonicalPendingPrompt(Result):
     host: str | None = None
     label: str | None = None
     risk: str | None = None
+    # A job Hermes suggested: typing a message instead of answering dismisses the card. Absent = required.
+    optional: bool | None = None
     edit: dict[str, JsonValue] | None = None
     # A batched schedule card's jobs ({index, name, summary}); ``include`` on the answer names those kept.
     jobs: list[ApprovalJob] | None = None
