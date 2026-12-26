@@ -101,8 +101,6 @@ import {
   type SessionProfileRoute
 } from '@/store/session-request-router'
 import {
-  $sessionTiles,
-  closeSessionTile,
   dropSessionState,
   focusOpenSession,
   holdSessionOwnerUntilForeground,
@@ -191,6 +189,7 @@ import {
   resumedStreamTarget,
   resumedViewMessages
 } from './resume-reconcile'
+import { retireResumedSessionTile } from './resume-tile'
 import { backgroundRuntimeOptions, runtimeOwner, runtimeOwnerProfile } from './runtime-owner'
 import { createGatewaySession, desktopSessionCreateParams } from './session-create-request'
 import { applyStoredUsage, publishWarmSessionRuntime } from './session-usage'
@@ -1132,9 +1131,7 @@ export function useSessionActions({
       // now-redundant tile so main owns it. Runs before the async awaits below (and
       // before the selection listener homes focus) so the tile is gone the same tick
       // the route takes over; the warm cache/runtime binding survives for main to reuse.
-      if ($sessionTiles.get().some(t => t.storedSessionId === storedSessionId)) {
-        closeSessionTile(storedSessionId)
-      }
+      retireResumedSessionTile(storedSessionId)
 
       clearResumeLatches(storedSessionId)
 

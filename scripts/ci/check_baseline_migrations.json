@@ -1,0 +1,8 @@
+[
+  {
+    "from": "4cb7a60c17f72bc33e7b5d8b95c502ae66149e8e",
+    "to": "fa0f875fe45618a224f0d054f6bc36d11fd7a989",
+    "approved_at": "608a08279f1301d7bb7a4827774de092b12e306e",
+    "reason": "Owner-approved one-time migration of imported official history; retain strict checks for all downstream changes against the fixed official snapshot."
+  }
+]

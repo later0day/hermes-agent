@@ -4,7 +4,8 @@ import logging
 
 import pytest
 
-from gateway.run import GatewayRunner, _bridge_max_turns_to_env, _current_max_iterations
+from gateway.run import _bridge_max_turns_to_env, _current_max_iterations
+from gateway.run_startup_liveness import log_agent_budget
 from hermes_cli.config import TURN_LIMIT_UNLIMITED
 
 @pytest.mark.parametrize(
@@ -25,7 +26,7 @@ def test_agent_budget_line_matches_enforced_limit(monkeypatch, max_turns, expect
     old_level = startup_logger.level
     startup_logger.setLevel(logging.INFO)
     try:
-        GatewayRunner._log_agent_budget()
+        log_agent_budget()
     finally:
         startup_logger.removeHandler(handler)
         startup_logger.setLevel(old_level)

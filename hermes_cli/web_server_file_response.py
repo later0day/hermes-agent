@@ -1,13 +1,30 @@
-"""Range responses over a descriptor opened under the file ticket's profile lease."""
+"""File responses with descriptor leases and temporary-download cleanup."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from secrets import token_hex
+import shutil
 
 import anyio
 from anyio.to_thread import run_sync
 from starlette.datastructures import MutableHeaders
 from starlette.responses import FileResponse
+
+
+class TempDirFileResponse(FileResponse):
+    """Delete staged downloads on every exit, including disconnect and cancellation."""
+
+    def __init__(self, *args, cleanup_dir: Path, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cleanup_dir = cleanup_dir
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await run_sync(shutil.rmtree, self._cleanup_dir, True)
 
 
 class OpenedFileResponse(FileResponse):

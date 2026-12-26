@@ -386,9 +386,7 @@ _IMAGE_PART_TYPES = frozenset({"image_url", "input_image"})
 _FILE_PART_TYPES = frozenset({"file", "input_file"})
 
 
-def _normalize_multimodal_content(
-    content: Any, *, allow_audio: bool = False,
-) -> Any:
+def _normalize_multimodal_content(content: Any, *, allow_audio: bool = False) -> Any:
     """Validate multimodal content: a plain string when text-only, else canonical ``text`` /
     ``image_url`` parts (native OpenAI vision shape; Anthropic conversion happens downstream).
     ``allow_audio`` also keeps ``input_audio`` parts (core Chat shape; a native-audio model only).

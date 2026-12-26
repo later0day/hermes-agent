@@ -22,6 +22,21 @@ from hermes_cli._startup_fast import project_root_str
 logger = logging.getLogger("tools.terminal_tool")
 
 
+def safe_parse_import_env(name: str, default: Any, converter, type_label: str):
+    """Keep malformed numeric environment values from breaking tool discovery."""
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return converter(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "Invalid value for %s: %r (expected %s). Falling back to %r.",
+            name, raw, type_label, default,
+        )
+        return default
+
+
 @contextmanager
 def _quiet(label: str, *args, exc=Exception, level: int = logging.DEBUG):
     """Best-effort block: swallow *exc*, log *label* (``%``-formatted with *args*)

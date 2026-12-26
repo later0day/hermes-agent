@@ -35,6 +35,7 @@ import { ChatSessionList } from "@/components/ChatSessionList";
 import { usePageHeader } from "@/contexts/usePageHeader";
 import { useI18n } from "@/i18n";
 import { useChatPageCopy } from "./chat-page-copy";
+import { useChatTerminalTheme } from "./chat-terminal-theme";
 import { ResumeLoadingOverlay } from "./chat-page-overlays";
 import { api } from "@/lib/api";
 import { readStoredWorkspace, writeStoredWorkspace } from "@/lib/chat-workspaces";
@@ -111,15 +112,11 @@ import {
 } from "@/lib/xterm-webgl-gating";
 import { loseWebglContexts } from "@/lib/xterm-webgl-release";
 import {
-  buildTerminalTheme,
-  DEFAULT_TERMINAL_BACKGROUND,
-  DEFAULT_TERMINAL_FOREGROUND,
   terminalFontSizeForWidth,
   terminalLineHeightForWidth,
   terminalTierWidthPx,
 } from "@/lib/terminal-appearance";
 import { PluginSlot } from "@/plugins";
-import { useTheme } from "@/themes";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { errorMessage } from "@/lib/api-error";
 import { SGR_MOUSE_RE } from "@/lib/pty-mouse-report";
@@ -319,13 +316,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       : false,
   );
 
-  const { theme } = useTheme();
-  const terminalBg = theme.terminalBackground ?? DEFAULT_TERMINAL_BACKGROUND;
-  const terminalFg = theme.terminalForeground ?? DEFAULT_TERMINAL_FOREGROUND;
-  const terminalTheme = useMemo(
-    () => buildTerminalTheme(terminalBg, terminalFg),
-    [terminalBg, terminalFg],
-  );
+  const { terminalBg, terminalFg, terminalTheme, terminalThemeRef } = useChatTerminalTheme();
   // The dashboard keeps ChatPage mounted persistently so the PTY survives tab
   // switches. That is great for ordinary /chat navigation, but it means query
   // param changes do NOT remount the component. Resume-in-chat from the
@@ -546,7 +537,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       // history in xterm.js so the browser wheel can scroll it directly.
       scrollback: 5000,
       screenReaderMode: true, // AT textarea; composer a11y (#36784)
-      theme: terminalTheme,
+      theme: terminalThemeRef.current,
     });
     termRef.current = term;
 
@@ -618,14 +609,16 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     const reportImageUploadError = (err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       console.warn("[dashboard chat] image upload failed:", message);
-      setBanner(sRef.current.imageUploadFailed.replace("{error}", message));
+      const strings = sRef.current;
+      setBanner(strings.imageUploadFailed.replace("{error}", message));
     };
     const driveImageAttach = async (paths: string[]) => {
       for (const path of paths) {
         if (imageUploadDisposed) return;
         const ws = wsRef.current;
         if (!ws || ws.readyState !== WebSocket.OPEN) {
-          setBanner(sRef.current.imageNotConnected);
+          const strings = sRef.current;
+          setBanner(strings.imageNotConnected);
           return;
         }
         ws.send(`/image ${path}`);
@@ -1591,7 +1584,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     };
   }, [
     hasActivated, channel, clearReconnectTimer, learnHandoff,
-    resumeParam, scopedProfile, reconnectNonce,
+    resumeParam, scopedProfile, reconnectNonce, sRef, terminalThemeRef,
   ]);
 
   // NS-434 follow-up: attach the visualViewport keyboard-inset listeners

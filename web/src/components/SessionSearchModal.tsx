@@ -47,48 +47,51 @@ interface Props {
 }
 
 export function SessionSearchModal({ open, onClose }: Props) {
+  return open ? <SessionSearchContent onClose={onClose} /> : null;
+}
+
+function SessionSearchContent({ onClose }: Omit<Props, "open">) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [sessions, setSessions] = useState<UnifiedSession[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [cursor, setCursor] = useState(0);
 
-  // Focus input + reset state whenever the palette opens.
   useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-      setQuery("");
-      setCursor(0);
-    }
-  }, [open]);
+    const timer = setTimeout(() => inputRef.current?.focus(), 50);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Fetch on open + on (debounced) query change. Empty query → recent list.
   useEffect(() => {
-    if (!open) return;
-    setLoading(true);
+    let active = true;
     const timer = setTimeout(async () => {
+      setLoading(true);
       try {
         if (query) {
           const res = await api.searchSessions(query);
-          setSessions(uniqueSessions((res.results ?? []).map(toUnifiedFromSearch)));
+          if (active) setSessions(uniqueSessions((res.results ?? []).map(toUnifiedFromSearch)));
         } else {
           const res = await api.getSessions(10, 0, undefined, "recent");
-          setSessions((res.sessions ?? []).map(toUnified));
+          if (active) setSessions((res.sessions ?? []).map(toUnified));
         }
       } catch {
-        setSessions([]);
+        if (active) setSessions([]);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }, query ? 200 : 0);
-    return () => clearTimeout(timer);
-  }, [query, open]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
 
   const select = useCallback(
     (s: UnifiedSession) => {
-      navigate(`/chat?resume=${encodeURIComponent(s.id)}`);
+      void navigate(`/chat?resume=${encodeURIComponent(s.id)}`);
       onClose();
     },
     [navigate, onClose],
@@ -107,8 +110,6 @@ export function SessionSearchModal({ open, onClose }: Props) {
       onClose();
     }
   };
-
-  if (!open) return null;
 
   return (
     <div

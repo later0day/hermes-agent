@@ -34,6 +34,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from pm.filesystem import is_junction
+from scripts.check_baselines import resolve_baseline
 from scripts.code_health import gitio
 from scripts.code_health.guard_runner import SCOPED_PY_GUARD_SCRIPTS
 from scripts.code_health.ruff_runner import resolve_ruff
@@ -833,7 +834,7 @@ def _run_from_git_stdin(repo: Path, *, base_override: str | None = None, dry_run
         )
         if probe.returncode != 0:
             continue
-        base = _resolve_push_base(repo, base_override, local_sha, remote_sha)
+        base = resolve_baseline(repo, _resolve_push_base(repo, base_override, local_sha, remote_sha), local_sha)
         if base == local_sha:
             continue
         if local_sha == head_sha:
@@ -868,7 +869,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.from_stdin:
             return _run_from_git_stdin(repo, base_override=args.base, dry_run=args.dry_run)
         head = gitio.resolve_rev(repo, args.head)
-        base = _resolve_push_base(repo, args.base, head, None)
+        base = resolve_baseline(repo, _resolve_push_base(repo, args.base, head, None), head)
         head_sha = gitio.commit_or_none(repo, "HEAD")
         if args.files is not None:
             if head != head_sha:

@@ -38,6 +38,7 @@ from hermes_cli import kanban_db_workspace as kbw
 from hermes_cli import kanban_diagnostics as kd
 from hermes_cli.kanban_db import KANBAN_ATTACHMENT_MAX_BYTES, _collision_free_path, _safe_attachment_name
 from plugins.kanban.dashboard.plugin_api_attribution import _dashboard_author
+from plugins.kanban.dashboard import serialization
 
 log = logging.getLogger(__name__)
 
@@ -193,13 +194,6 @@ def _task_dict(task: kanban_db.Task, *, latest_summary: Optional[str] = None,
     # start; after a retry the run clock must tick from the fresh run).
     d["current_run_started_at"] = current_run_started_at
     return d
-
-
-def _attachment_dict(a: kanban_db.Attachment) -> dict[str, Any]:
-    """``stored_path`` is the absolute on-disk path workers read; UI downloads by ``id``."""
-    return {
-        "id": a.id, "task_id": a.task_id, "filename": a.filename, "content_type": a.content_type,
-        "size": a.size, "uploaded_by": a.uploaded_by, "stored_path": a.stored_path, "created_at": a.created_at}
 
 
 def _placeholders(ids: list) -> str:
@@ -516,7 +510,7 @@ def get_task(
             "task": task_d,
             "comments": [asdict(c) for c in kanban_db.list_comments(conn, task_id)],
             "events": [asdict(e) for e in kanban_db.list_events(conn, task_id)],
-            "attachments": [_attachment_dict(a) for a in kanban_db.list_attachments(conn, task_id)],
+            "attachments": [serialization.attachment_dict(a) for a in kanban_db.list_attachments(conn, task_id)],
             "links": links,
             "link_tasks": _link_tasks(conn, links),
             "child_results": [
@@ -582,7 +576,7 @@ def create_task(payload: CreateTaskBody, request: Request, board: Optional[str] 
 def list_task_attachments(task_id: str, board: Optional[str] = Query(None)):
     with _board_conn(board) as (board, conn):
         _require_task(conn, task_id)
-        return {"attachments": [_attachment_dict(a) for a in kanban_db.list_attachments(conn, task_id)]}
+        return {"attachments": [serialization.attachment_dict(a) for a in kanban_db.list_attachments(conn, task_id)]}
 
 
 @router.post("/tasks/{task_id}/attachments")
@@ -623,7 +617,7 @@ async def upload_task_attachment(
             conn, task_id, filename=dest_path.name, stored_path=str(dest_path.resolve()),
             content_type=file.content_type, size=total, uploaded_by=_dashboard_author(request, uploaded_by))
         att = kanban_db.get_attachment(conn, att_id)
-        return {"attachment": _attachment_dict(att) if att else None}
+        return {"attachment": serialization.attachment_dict(att) if att else None}
 
 
 @router.get("/attachments/{attachment_id}")
@@ -1207,11 +1201,6 @@ def estimate_task_endpoint(task_id: str, board: Optional[str] = Query(None)):
     return _run_estimate(task.title, task.body, task_id=task_id)
 
 
-def _cap(s: Optional[str], n: int) -> str:
-    s = (s or "").strip()
-    return s if len(s) <= n else s[:n] + "…"
-
-
 def _run_estimate(title: str, body: Optional[str], *, task_id: Optional[str]) -> dict:
     """Never raises — config/parse/API errors become ``{"ok": False, "reason"}`` so the UI renders them inline."""
     if not (title or "").strip():
@@ -1220,7 +1209,7 @@ def _run_estimate(title: str, body: Optional[str], *, task_id: Optional[str]) ->
         from agent.auxiliary_client import call_llm
     except Exception:
         return {"ok": False, "reason": "auxiliary client unavailable"}
-    user_msg = f"Title: {_cap(title, 400)}\n\nDescription:\n{_cap(body, 4000) or '(none)'}"
+    user_msg = f"Title: {serialization.cap_text(title, 400)}\n\nDescription:\n{serialization.cap_text(body, 4000) or '(none)'}"
     # Headless like specify/decompose's _call_aux: without a bound affinity scope the relay-affinity
     # headers are omitted and the OpenCode Go relay answers 400 MissingSessionID (#112043). The
     # create dialog has no task yet, so it shares one stable key.

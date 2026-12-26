@@ -85,7 +85,7 @@ test.describe('unread dot survives app restart', () => {
       // already closed
     }
 
-    fixture?.mock.close()
+    await fixture?.mock.close()
     fixture?.sandbox.cleanup()
   })
 

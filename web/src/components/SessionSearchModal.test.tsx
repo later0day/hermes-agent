@@ -39,6 +39,7 @@ describe('SessionSearchModal', () => {
 
   afterEach(() => {
     act(() => root.unmount())
+    vi.useRealTimers()
     host.remove()
   })
 
@@ -66,5 +67,42 @@ describe('SessionSearchModal', () => {
 
     await act(async () => rows[0].click())
     expect(host.querySelector('[data-testid="resumed"]')?.textContent).toBe('a&b c')
+  })
+
+  it('starts a fresh query when the palette is reopened', async () => {
+    const render = (open: boolean) => root.render(
+      <MemoryRouter><SessionSearchModal open={open} onClose={() => {}} /></MemoryRouter>
+    )
+    await act(async () => render(true))
+    await act(async () => {
+      const input = host.querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'previous')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('input')?.value).toBe('previous')
+    await act(async () => render(false))
+    expect(host.querySelector('input')).toBeNull()
+    await act(async () => render(true))
+    expect(host.querySelector('input')?.value).toBe('')
+  })
+
+  it('does not let an older request overwrite the active query results', async () => {
+    vi.useFakeTimers()
+    let finishRecent: (value: unknown) => void = () => {}
+    getSessions.mockReturnValueOnce(new Promise(resolve => { finishRecent = resolve }))
+    await act(async () => root.render(
+      <MemoryRouter><SessionSearchModal open onClose={() => {}} /></MemoryRouter>
+    ))
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    await act(async () => {
+      const input = host.querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'hit')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(200))
+    expect(host.textContent).toContain('first hit')
+    await act(async () => finishRecent({ sessions: [{ id: 'old', title: 'STALE RESULT' }] }))
+    expect(host.textContent).toContain('first hit')
+    expect(host.textContent).not.toContain('STALE RESULT')
   })
 })

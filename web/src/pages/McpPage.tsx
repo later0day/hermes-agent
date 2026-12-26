@@ -341,7 +341,7 @@ export default function McpPage() {
   }, [s, showToast]);
 
   useEffect(() => {
-    Promise.all([loadServers(), loadCatalog()]).finally(() =>
+    void Promise.all([loadServers(), loadCatalog()]).finally(() =>
       setLoading(false),
     );
   }, [loadServers, loadCatalog]);

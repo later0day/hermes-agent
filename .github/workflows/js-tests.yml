@@ -156,6 +156,11 @@ jobs:
         run: |
           if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
             if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+              NEEDS_HISTORY=$(python scripts/check_baselines.py --base "$BASE_SHA" --needs-history)
+              if [[ "$NEEDS_HISTORY" == true && "$(git rev-parse --is-shallow-repository)" == true ]]; then
+                git fetch --no-tags --unshallow origin
+              fi
+              BASE_SHA=$(python scripts/check_baselines.py --base "$BASE_SHA")
               echo "base=${BASE_SHA}" >> "$GITHUB_OUTPUT"
             else
               echo "::warning::Could not fetch push base commit ${BASE_SHA}; falling back to HEAD^1"

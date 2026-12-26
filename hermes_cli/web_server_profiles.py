@@ -10,6 +10,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 
@@ -28,6 +29,23 @@ from hermes_constants import hermes_home_key
 
 # Same logger the code used before extraction (record parity).
 _log = logging.getLogger("hermes_cli.web_server")
+
+
+def build_export_download_archive(
+    name: str, profile_dir: Path, extra_files: Optional[dict[str, str]]
+) -> tuple[Path, Path, str]:
+    from hermes_cli import profiles as profiles_mod
+    canon = profiles_mod.normalize_profile_name(name)
+    filename = f"{canon}.tar.gz"
+    tmp_dir = Path(tempfile.mkdtemp(prefix="hermes-profile-export-"))
+    try:
+        target = tmp_dir / filename
+        with _hermes_home_scope(profile_dir):
+            archive = profiles_mod.export_profile(canon, str(target), extra_files=extra_files or None)
+        return tmp_dir, Path(archive), filename
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
 
 def _safe(callable_: Callable[[], Any], default: Any) -> Any:

@@ -19,10 +19,8 @@ import json
 import logging
 import re
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -31,9 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import anyio
 from fastapi import APIRouter, Body, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from hermes_cli.web_server_file_response import TempDirFileResponse
 
 from hermes_cli.session_listing import subagent_listing_scope
 from hermes_cli.web_deps import late
@@ -1908,39 +1905,6 @@ def _read_desktop_overlay(profile_dir: Path) -> Any:
     return json.loads((profile_dir / "desktop.json").read_text(encoding="utf-8-sig"))
 
 
-class _TempDirFileResponse(FileResponse):
-    """Stream a temp archive and delete its staging dir on every exit, including
-    client disconnect or cancellation (where Starlette skips BackgroundTask)."""
-
-    def __init__(self, *args, cleanup_dir: Path, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._cleanup_dir = cleanup_dir
-
-    async def __call__(self, scope, receive, send):
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            with anyio.CancelScope(shield=True):
-                await run_in_threadpool(shutil.rmtree, self._cleanup_dir, True)
-
-
-def _build_export_download_archive(
-    name: str, profile_dir: Path, extra_files: Optional[dict[str, str]]
-) -> tuple[Path, Path, str]:
-    from hermes_cli import profiles as profiles_mod
-    canon = profiles_mod.normalize_profile_name(name)
-    filename = f"{canon}.tar.gz"
-    tmp_dir = Path(tempfile.mkdtemp(prefix="hermes-profile-export-"))
-    try:
-        target = tmp_dir / filename
-        with _hermes_home_scope(profile_dir):
-            archive = profiles_mod.export_profile(canon, str(target), extra_files=extra_files or None)
-        return tmp_dir, Path(archive), filename
-    except BaseException:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise
-
-
 @router.post("/api/profiles/{name}/export")
 async def export_profile_endpoint(name: str, body: ProfileExport):
     from hermes_cli import profiles as profiles_mod
@@ -1967,8 +1931,8 @@ async def download_profile_export_endpoint(
     profile_dir = _resolve_profile_dir(name)
     with _profile_errors("POST /api/profiles/%s/export/download failed", name):
         tmp_dir, archive, filename = await run_in_threadpool(
-            _build_export_download_archive, name, profile_dir, body.extra_files or None)
-    return _TempDirFileResponse(
+            profile_helpers.build_export_download_archive, name, profile_dir, body.extra_files or None)
+    return TempDirFileResponse(
         path=str(archive),
         media_type="application/gzip",
         filename=filename,

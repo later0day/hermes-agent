@@ -49,7 +49,7 @@ export function installErrorBannerGuard(page: Page): void {
 
   // Use a MutationObserver to catch error banners as they appear.
   // We inject this via addInitScript so it runs before any app code.
-  page.addInitScript(() => {
+  void page.addInitScript(() => {
     const seen: string[] = []
     ;(window as unknown as { __ERROR_BANNER_GUARD__?: string[] }).__ERROR_BANNER_GUARD__ = seen
 

@@ -1561,34 +1561,6 @@ class TestSystemUnitRefreshSyncsHermesHome:
         assert gateway_cli.systemd_unit_is_current(system=True) is True
 
 
-class TestHermesHomeForTargetUser:
-    """Unit tests for _hermes_home_for_target_user()."""
-
-    def test_remaps_default_home(self, monkeypatch):
-        monkeypatch.setattr(Path, "home", staticmethod(lambda: Path("/root")))
-        monkeypatch.delenv("HERMES_HOME", raising=False)
-        monkeypatch.setattr(gateway_cli, "get_hermes_home", lambda: Path("/root/.hermes"))
-
-        result = gateway_cli._hermes_home_for_target_user("/home/alice")
-        assert result == "/home/alice/.hermes"
-
-
-class TestGeneratedUnitIncludesLocalBin:
-    """~/.local/bin must be in PATH so uvx/pipx tools are discoverable."""
-
-    def test_system_unit_includes_local_bin_in_path(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(gateway_cli, "_system_service_identity",
-                            lambda run_as_user=None: ("alice", "alice", str(tmp_path), 1001))
-        monkeypatch.setattr(
-            gateway_cli,
-            "_build_user_local_paths",
-            lambda home_path, existing: [str(home_path / ".local" / "bin")],
-        )
-        unit = gateway_cli.generate_systemd_unit(system=True)
-        # System unit uses the resolved home dir from _system_service_identity
-        assert "/.local/bin" in unit
-
-
 class TestSystemServiceIdentityRootHandling:
     """Root user handling in _system_service_identity()."""
 

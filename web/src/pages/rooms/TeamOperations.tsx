@@ -6,26 +6,10 @@ import type { ProfileInfo } from "@/lib/api";
 import type { RoomCreateRequest, RoomSummary, RoomTopologyResponse } from "@/lib/api-rooms";
 import { useI18n } from "@/i18n";
 import { localeSection } from "@/i18n/section";
+import { buildMemberHandles, slug } from "./team-member-handles";
 
 const buttonClass = "inline-flex h-9 w-auto flex-none items-center justify-center whitespace-nowrap rounded-md border border-border bg-background px-3 text-xs font-semibold text-text-primary transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:pointer-events-none disabled:opacity-50";
 const primaryClass = buttonClass + " border-primary bg-primary text-primary-foreground hover:bg-primary/90";
-
-function slug(value: string) {
-  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
-}
-
-export function buildMemberHandles(profiles: readonly ProfileInfo[], selected: readonly string[]) {
-  const used = new Set<string>();
-  return selected.map((profile, index) => {
-    const item = profiles.find((candidate) => candidate.name === profile);
-    const base = slug(item?.display_name || "") || slug(profile) || `member-${index + 1}`;
-    let handle = base;
-    let suffix = 2;
-    while (used.has(handle.toLowerCase())) handle = `${base.slice(0, 43)}-${suffix++}`;
-    used.add(handle.toLowerCase());
-    return { profile, handle, display_name: item?.display_name || profile };
-  });
-}
 
 export interface CreateTeamDialogProps {
   profiles: readonly ProfileInfo[];

@@ -44,6 +44,7 @@ from agent.delegation_context import is_delegated_child_context
 from tools.context import acting_for_tid
 from tools.registry import tool_error
 from tools.user_device.routes import machine_shell_chain
+from terminal_backends import config as terminal_config
 from terminal_backends.lifecycle import (
     _call_in_flight, _cleanup_inactive_envs, _create_configured_env,
     _evict_environment_for_task, cleanup_all_environments, drain_teardown_workers, ensure_task_env,
@@ -63,24 +64,8 @@ from terminal_backends.backends import (
 from tools.tool_backend_helpers import coerce_modal_mode, managed_nous_tools_enabled
 
 
-def _safe_parse_import_env(name: str, default: Any, converter, type_label: str):
-    """Parse a module-level numeric env var; a malformed value must never make
-    the module unloadable at import time (CLI, ACP, tests, tool discovery)."""
-    raw = os.getenv(name)
-    if raw is None or raw == "":
-        return default
-    try:
-        return converter(raw)
-    except (TypeError, ValueError):
-        logger.warning(
-            "Invalid value for %s: %r (expected %s). Falling back to %r.",
-            name, raw, type_label, default,
-        )
-        return default
-
-
 # Hard cap on foreground timeout; override via TERMINAL_MAX_FOREGROUND_TIMEOUT env var.
-FOREGROUND_MAX_TIMEOUT = _safe_parse_import_env("TERMINAL_MAX_FOREGROUND_TIMEOUT", 600, int, "integer")
+FOREGROUND_MAX_TIMEOUT = terminal_config.safe_parse_import_env("TERMINAL_MAX_FOREGROUND_TIMEOUT", 600, int, "integer")
 
 
 # Approval / sudo-prompt UI callbacks (CLI registers prompt_toolkit-aware

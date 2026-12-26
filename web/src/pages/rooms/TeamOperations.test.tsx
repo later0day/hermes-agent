@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProfileInfo } from "@/lib/api";
 import type { RoomSummary, RoomTopologyResponse } from "@/lib/api-rooms";
-import { buildMemberHandles, CreateTeamDialog, WorkComposer } from "./TeamOperations";
+import { CreateTeamDialog, WorkComposer } from "./TeamOperations";
+import { buildMemberHandles } from "./team-member-handles";
 
 const profile = (name: string): ProfileInfo => ({ name, path: "/profiles/" + name, is_default: false, model: "model", provider: "provider", has_env: true, skill_count: 0, gateway_running: true, description: name + " agent", description_auto: false, display_name: name[0].toUpperCase() + name.slice(1), distribution_name: null, distribution_version: null, distribution_source: null, has_alias: false });
 let root: Root | undefined;

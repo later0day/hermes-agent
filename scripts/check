@@ -46,6 +46,7 @@ if sys.version_info < (3, 11):
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from scripts.check_baselines import resolve_baseline
 from scripts.code_health import gitio, scope  # noqa: E402
 from scripts.code_health.guard_runner import IN_PROCESS_GUARDS, SCOPED_PY_GUARD_SCRIPTS, run_guards  # noqa: E402
 from scripts.code_health.ruff_runner import resolve_ruff  # noqa: E402
@@ -319,6 +320,12 @@ def _scoped_jobs(names: list[str], base: str | None, head: str | None, root: Pat
 
 
 def _run_all(args: argparse.Namespace) -> tuple[dict[str, tuple[int, str]], list[str]]:
+    if args.base or not args.staged:
+        comparison_head = "HEAD" if args.staged else (args.commit or "HEAD")
+        comparison_base = args.base or gitio.default_base(REPO, comparison_head)
+        migrated_base = resolve_baseline(REPO, comparison_base, comparison_head)
+        if args.base or migrated_base != comparison_base:
+            args.base = migrated_base
     plan = _scoped_jobs if args.scope == "changed" else (lambda *a: (_jobs(*a), []))
     if not (args.staged or args.commit):
         jobs, skipped = plan(args.only, args.base, None)

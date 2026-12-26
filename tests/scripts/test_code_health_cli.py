@@ -51,6 +51,7 @@ def _load_guard_scripts() -> tuple[str, ...]:
 
 _GUARD_SCRIPTS = _load_guard_scripts()
 _SUPPORT = ("scripts/ci/profile_scope_patterns.json", "scripts/install_root_lint_baseline.json",
+            "scripts/check_baselines.py",
             "scripts/lint_diff.py", "scripts/ci/lint_diff_context.py", "agent/subdirectory_hints.py", *_GUARD_SCRIPTS)
 # The config guards fail when a tree they scan is missing, so the fixture carries an empty stand-in.
 # The fixture's MOVES is empty, so its stand-ins and support files sit at their old paths.
@@ -147,6 +148,30 @@ def _engine_repo(tmp_path: Path) -> Path:
 
 def _check(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return _sh(repo, sys.executable, str(repo / "scripts/check"), *args)
+
+
+def test_approved_history_migration_keeps_downstream_health_findings_blocking(tmp_path):
+    repo = _engine_repo(tmp_path)
+    old_destination = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/origin/main", old_destination)
+    official = _commit(repo, {"pkg/inherited.py": _LEGACY})
+    approval = _commit(repo, {"approval.txt": "Owner approved importing official history\n"})
+    head = _commit(repo, {"scripts/ci/check_baseline_migrations.json": json.dumps([{
+        "from": old_destination, "to": official, "approved_at": approval,
+        "reason": "Explicit history migration for this synthetic repository",
+    }])})
+    inherited = _check(repo, "--only", "health", "--base", old_destination, "--commit", head)
+    assert inherited.returncode == 0, inherited.stdout + inherited.stderr
+    assert "approved baseline migration" in inherited.stderr
+    grown_head = _commit(repo, {"pkg/inherited.py": _GROWN})
+    for arguments in (
+        ("--only", "health"),
+        ("--only", "health", "--base", old_destination, "--commit", grown_head),
+        ("--only", "health", "--base", head, "--commit", grown_head),
+    ):
+        growth = _check(repo, *arguments)
+        assert growth.returncode != 0, growth.stdout + growth.stderr
+        assert "CC" in growth.stdout and "pkg/inherited.py" in growth.stdout
 
 
 def _timeless(report: str) -> str:

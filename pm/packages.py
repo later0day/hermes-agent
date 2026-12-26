@@ -420,8 +420,7 @@ def _seed_entry(src: Path, dst: Path, root: Path) -> None:
     out of the cache is an unpacked-wheel file the bundle ships once, in its
     venv; recreated verbatim it would dangle, so its bytes are copied.
     """
-    internal_link = src.is_symlink() and Path(os.path.realpath(src)).is_relative_to(root)
-    if internal_link:
+    if src.is_symlink() and Path(os.path.realpath(src)).is_relative_to(root):
         _copy_seed_link(src, dst)
     elif src.is_dir():
         _seed_tree(src, dst, root)

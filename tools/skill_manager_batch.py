@@ -352,6 +352,15 @@ def _rollback(snapshots, results, folders, claims):
 _ADVISORY_KEYS = ("lint_warnings", "lint_hint")
 
 
+def _batch_success_entry(name, operation, parsed):
+    entry = {"name": name, "action": operation["action"],
+             "file_path": operation.get("file_path"), "success": True}
+    entry.update({key: parsed[key] for key in _ADVISORY_KEYS if parsed.get(key) is not None})
+    if parsed.get("_ledger_id"):
+        entry["_ledger_id"] = parsed["_ledger_id"]
+    return entry
+
+
 def _skill_manage_batch(operations, default_name: str | None = None, task_id: str | None = None,
                         session_id: str | None = None) -> str:
     """Apply operations atomically: every touched skill is snapshotted first and any
@@ -442,14 +451,7 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
                         if k not in ("success", "error") and v is not None:
                             fail.setdefault(k, v)
                     return json.dumps(fail, ensure_ascii=False)
-                entry = {"name": names[i], "action": op["action"],
-                         "file_path": op.get("file_path"), "success": True}
-                # Advisory payloads (linter findings, org-sharing note) ride on the op result; the
-                # compact success row otherwise hides them and the model never sees a finding.
-                entry.update({k: parsed[k] for k in _ADVISORY_KEYS if parsed.get(k) is not None})
-                if parsed.get("_ledger_id"):
-                    entry["_ledger_id"] = parsed["_ledger_id"]
-                results.append(entry)
+                results.append(_batch_success_entry(names[i], op, parsed))
         finally:
             _batch_history.reset(history_token)
             _smt._skill_gate_bypass.reset(token)

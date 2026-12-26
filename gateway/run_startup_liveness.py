@@ -1,6 +1,7 @@
-"""Startup loop guards, separate from the gateway startup coordinator."""
+"""Startup runtime diagnostics and loop guards, separate from the coordinator."""
 import asyncio
 import logging
+import os
 
 from gateway.run_shutdown import _log_suppressed
 from gateway.shutdown_watchdog import (
@@ -9,6 +10,14 @@ from gateway.shutdown_watchdog import (
 )
 
 logger = logging.getLogger("gateway.run")
+
+
+def log_agent_budget() -> None:
+    """Report the configured budget using the same resolution as the turn loop."""
+    from hermes_cli.config import TURN_LIMIT_UNLIMITED, resolve_turn_limit
+    limit = resolve_turn_limit(os.getenv("HERMES_MAX_ITERATIONS"))
+    logger.info("Agent budget: max_iterations=%s (agent.max_turns from config.yaml, else the HERMES_MAX_ITERATIONS bridge)",
+                "unlimited" if limit == TURN_LIMIT_UNLIMITED else limit)
 
 
 def start_loop_liveness_guards(self, loop: asyncio.AbstractEventLoop) -> None:

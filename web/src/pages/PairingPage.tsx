@@ -225,7 +225,7 @@ export default function PairingPage() {
                       }))
                     }
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") handleApprove(user);
+                      if (e.key === "Enter") void handleApprove(user);
                     }}
                     placeholder={s.codePlaceholder}
                     className="h-8 w-32 text-xs uppercase"
