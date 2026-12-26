@@ -667,7 +667,8 @@ def _prompt_builtin(module: str, fn: str, kw: str = ""):
 
     def cmd(rid, params, session, name, arg):
         build = getattr(_tools_mod(module), fn)
-        return _ok(rid, {"type": "send", "message": build(**{kw: arg}) if kw else build(arg)})
+        msg = build(**{kw: arg}) if kw else build(arg)
+        return _ok(rid, {"type": "send", "message": msg, "display": _skill_scaffold_projection(msg)})  # ty: ignore[unresolved-reference]  # rebound from server.py
     return cmd
 
 
@@ -689,8 +690,8 @@ def _cmd_init(rid, params, session, name, arg):
         cwd = get_session_cwd(skey) if skey else None
     if not (cwd and os.path.isdir(cwd)):  # a deleted project/removed worktree must not win
         cwd = _session_cwd(session) if session else None
-    return _ok(rid, {"type": "send", "message": build_init_prompt_for_cwd(
-        extra=arg, cwd=cwd, session_key=skey)})
+    msg = build_init_prompt_for_cwd(extra=arg, cwd=cwd, session_key=skey)
+    return _ok(rid, {"type": "send", "message": msg, "display": _skill_scaffold_projection(msg)})  # ty: ignore[unresolved-reference]  # rebound from server.py
 
 
 def _cmd_moa(rid, params, session, name, arg):
