@@ -175,6 +175,7 @@
   };
 
   function getColumnLabel(t, status, locale) {
+    if (status === "scheduled") return String(locale).startsWith("zh") ? "定时等待" : "Scheduled wait";
     if (String(locale).startsWith("zh") && status === "review") return "待审核";
     return tx(t, "columnLabels." + status, FALLBACK_COLUMN_LABEL[status] || status);
   }
@@ -694,8 +695,8 @@
     const [showNewBoard, setShowNewBoard] = useState(false);
     const [createStatus, setCreateStatus] = useState(null);
     const [boardView, setBoardView] = useState(function () {
-      try { return window.localStorage.getItem("hermes.kanban.view") === "list" ? "list" : "board"; }
-      catch (_error) { return "board"; }
+      try { const saved = window.localStorage.getItem("hermes.kanban.view"); return ["states", "list", "attention", "history"].includes(saved) ? saved : "flow"; }
+      catch (_error) { return "flow"; }
     });
     useEffect(function () {
       try { window.localStorage.setItem("hermes.kanban.view", boardView); }
@@ -765,7 +766,7 @@
     const loadBoard = useCallback(() => {
       const qs = new URLSearchParams();
       if (tenantFilter) qs.set("tenant", tenantFilter);
-      if (includeArchived) qs.set("include_archived", "true");
+      if (includeArchived || boardView === "history") qs.set("include_archived", "true");
       const url = qs.toString() ? `${API}/board?${qs}` : `${API}/board`;
       return SDK.fetchJSON(withBoard(url, board))
         .then(function (data) {
@@ -777,7 +778,7 @@
           setError(parseApiErrorMessage(err));
         })
         .finally(function () { setLoading(false); });
-    }, [tenantFilter, includeArchived, board]);
+    }, [tenantFilter, includeArchived, board, boardView]);
 
     // --- load list of boards for the switcher ------------------------------
     const loadBoardList = useCallback(function () {
@@ -1450,13 +1451,18 @@
           onSubmit: function (body) { return createTask(body).then(closeCreate); },
           onCancel: closeCreate,
         }) : null,
+        boardView === "flow" && filteredBoard.columns.some(function (col) { return col.tasks.some(function (task) { return needsAttention(task, automation?.default_assignee); }); }) ? h("section", { className: "hermes-kanban-attention-strip", "aria-label": flowCopy(locale, "attention") },
+          h("strong", null, flowCopy(locale, "attention")),
+          filteredBoard.columns.flatMap(function (col) { return col.tasks; }).filter(function (task) { return needsAttention(task, automation?.default_assignee); }).slice(0, 3).map(function (task) { return h(Button, { key: task.id, size: "sm", outlined: true, onClick: function () { setSelectedTaskId(task.id); } }, task.title); }),
+          h(Button, { size: "sm", onClick: function () { setBoardView("attention"); } }, String(locale).startsWith("zh") ? "查看全部" : "View all")) : null,
         h(BoardColumns, {
           statusFilter: statusFilter,
           listOrder: listOrder,
           view: boardView,
           onCreateColumn: openCreate,
           hasFilters: !!(search || tenantFilter || assigneeFilter || statusFilter || includeArchived),
-          board: filteredBoard,
+          realStatuses: boardData.columns.map(function (col) { return col.name; }),
+          board: workflowBoard(filteredBoard, boardView, locale, automation?.default_assignee),
           laneByProfile,
           selectedIds,
           failedIds,
@@ -1472,7 +1478,7 @@
           onDeleteSelected: deleteSelected,
           onOpen: setSelectedTaskId,
         }),
-        h(RecentHistoryStrip, { boardData: boardData, onOpen: setSelectedTaskId }),
+
         selectedTaskId ? h(TaskDrawer, {
           taskId: selectedTaskId,
           boardSlug: board,
@@ -1493,66 +1499,31 @@
     );
   }
 
-  function collectHistoryTasks(boardData) {
-    if (!boardData) return [];
-    if (Array.isArray(boardData.history) && boardData.history.length > 0) {
-      return boardData.history;
+  const FLOW_LABELS = {
+    en: { flow: "Workflow", states: "Original states", attention: "Needs attention", history: "Delivery history", clarify: "Clarify", waiting: "Waiting to run", working: "Working", validation: "Validation", completed: "Completed", other: "Other states", hint: "Use the task status menu for transitions; display groups do not change scheduling." },
+    zh: { flow: "工作流", states: "原始状态", attention: "需处理", history: "交付记录", clarify: "待澄清", waiting: "待执行", working: "执行中", validation: "待验收", completed: "已完成", other: "其他状态", hint: "通过任务状态菜单进行流转；展示分组不改变调度规则。" },
+  };
+  function flowCopy(locale, key) { return FLOW_LABELS[String(locale).startsWith("zh") ? "zh" : "en"][key]; }
+  function needsAttention(task, fallback) { return !["done", "archived"].includes(task.status) && (task.status === "blocked" || (task.status === "ready" && !task.assignee && !fallback) || !!task.warnings?.count); }
+  function workflowBoard(board, view, locale, fallback) {
+    if (["states", "list"].includes(view)) return board;
+    const tasks = board.columns.flatMap(function (col) { return col.tasks; });
+    if (["attention", "history"].includes(view)) {
+      const selected = tasks.filter(function (task) { return view === "attention" ? needsAttention(task, fallback) : ["done", "archived"].includes(task.status); });
+      if (view === "history") selected.sort(function (a, b) { return (b.completed_at || b.created_at || 0) - (a.completed_at || a.created_at || 0); });
+      return Object.assign({}, board, { columns: [{ name: view, tasks: selected }] });
     }
-    if (!boardData.columns) return [];
-    const out = [];
-    for (const col of boardData.columns) {
-      for (const task of col.tasks || []) {
-        if (task.status === "done" || task.status === "archived") out.push(task);
-      }
+    const statusGroups = { triage: "clarify", todo: "waiting", scheduled: "waiting", ready: "waiting", running: "working", review: "validation", done: "completed", archived: "completed" };
+    const tones = { clarify: "triage", waiting: "ready", working: "running", validation: "review", completed: "done", other: "todo" };
+    const groups = Object.fromEntries(["clarify", "waiting", "working", "validation", "completed"].map(function (key) { return [key, []]; }));
+    for (const task of tasks) {
+      if (task.status === "blocked") continue;
+      const group = task.status === "running" && task.current_run_source_status === "review" ? "validation" : (statusGroups[task.status] || "other");
+      (groups[group] || (groups[group] = [])).push(task);
     }
-    out.sort(function (a, b) {
-      const at = a.completed_at || a.started_at || a.created_at || 0;
-      const bt = b.completed_at || b.started_at || b.created_at || 0;
-      return bt - at;
-    });
-    return out.slice(0, 12);
-  }
-
-  function RecentHistoryStrip(props) {
-    const { t, locale } = useI18n();
-    const [expanded, setExpanded] = useState(false);
-    const historyTasks = useMemo(
-      function () { return collectHistoryTasks(props.boardData); },
-      [props.boardData],
-    );
-    if (historyTasks.length === 0) return null;
-    const visible = expanded ? historyTasks : historyTasks.slice(0, 5);
-    return h(Card, { className: "hermes-kanban-history" },
-      h("div", { className: "hermes-kanban-history-bar" },
-        h("span", { className: "hermes-kanban-history-icon" }, h(BoardIcon, { name: "history" })),
-        h(CardTitle, { className: "hermes-kanban-history-text" },
-          `${(String(locale).startsWith("zh") ? "近期历史" : tx(t, "recentHistory", "Recent history"))} (${historyTasks.length})`),
-        historyTasks.length > 5
-          ? h(Button, { size: "sm", outlined: true,
-              className: "hermes-kanban-history-toggle",
-              type: "button",
-              onClick: function () { setExpanded(function (x) { return !x; }); },
-            }, expanded ? (String(locale).startsWith("zh") ? "收起" : tx(t, "showLess", "Show less")) : (String(locale).startsWith("zh") ? "展开全部" : tx(t, "showAll", "Show all")))
-          : null,
-      ),
-      h("div", { className: "hermes-kanban-history-list" },
-        visible.map(function (task) {
-          const when = task.completed_at || task.started_at || task.created_at;
-          return h("button", {
-            key: task.id,
-            type: "button",
-            className: "hermes-kanban-history-row",
-            onClick: function () { props.onOpen(task.id); },
-            title: task.title || task.id,
-          },
-            h("span", { className: "hermes-kanban-history-row-id", title: task.id }, task.id),
-            h("span", { className: "hermes-kanban-history-row-title" }, task.title || task.id),
-            h("span", { className: "hermes-kanban-history-row-meta" },
-              `${getColumnLabel(t, task.status, locale)}${task.assignee ? ` · @${task.assignee}` : ""}${when && timeAgo ? ` · ${timeAgo(when)}` : ""}`),
-          );
-        }),
-      ),
-    );
+    return Object.assign({}, board, { columns: Object.entries(groups).map(function ([key, values]) {
+      return { name: key, tasks: key === "completed" ? values.slice(0, 5) : values, total: values.length, presentation: true, tone: tones[key], label: flowCopy(locale, key), help: key === "completed" ? (String(locale).startsWith("zh") ? "近期完成 · 全部记录见交付记录" : "Recent completions · see Delivery history for all") : flowCopy(locale, "hint") };
+    }) });
   }
 
   function collectSwarmGraphs(boardData) {
@@ -2726,7 +2697,7 @@
     return h("div", { className: "hermes-kanban-controls" },
       h("div", { className: "hermes-kanban-toolbar" },
         h("div", { className: "hermes-kanban-view-tabs", role: "group", "aria-label": boardCopy(locale, "columns") },
-          ["board", "list"].map(function (view) { return h("button", { key: view, type: "button", "aria-pressed": props.boardView === view, onClick: function () { props.setBoardView(view); } }, boardCopy(locale, view + "View")); })),
+          ["flow", "attention", "history", "states", "list"].map(function (view) { return h("button", { key: view, type: "button", "aria-pressed": props.boardView === view, onClick: function () { props.setBoardView(view); } }, (view === "list" ? boardCopy(locale, "listView") : flowCopy(locale, view))); })),
         h("div", { className: "hermes-kanban-search" }, h(BoardIcon, { name: "search" }),
           h(Input, { id: "kanban-search", "aria-label": tx(t, "search", "Search"), placeholder: boardCopy(locale, "search"), value: props.search, onChange: function (e) { props.setSearch(e.target.value); } })),
         select(props.assigneeFilter, props.setAssigneeFilter, boardCopy(locale, "agent"), [h(SelectOption, { key: "", value: "" }, boardCopy(locale, "profiles")), ...(props.board.assignees || []).map(function (agent) { return h(SelectOption, { key: agent, value: agent }, agent); })]),
@@ -2758,10 +2729,11 @@
     function stamp(value) { return new Date(value * 1000).toLocaleString(locale || "en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
     const states = {
       triage: zh ? "待澄清或拆解" : "Awaiting clarification or decomposition",
-      todo: !task.assignee ? (zh ? "尚未分配执行 Agent" : "No agent assigned") : (zh ? "尚未就绪；查看依赖与任务详情" : "Not ready; inspect dependencies and task details"),
-      ready: !task.assignee ? (zh ? "需要分配 Agent 才能调度" : "Assign an agent before dispatch") : (zh ? "等待调度领取" : "Waiting for dispatch"),
+      todo: task.pending_dependency_count ? (zh ? "等待依赖完成" : "Waiting for dependencies") : (zh ? "等待依赖或手动推进" : "Waiting for dependencies or manual promotion"),
+      ready: !task.assignee ? (zh ? "等待分配或调度" : "Waiting for assignment or dispatch") : (zh ? "等待调度领取" : "Waiting for dispatch"),
       scheduled: task.scheduled_until ? (zh ? "计划时间：" : "Scheduled: ") + stamp(task.scheduled_until) : (zh ? "等待计划触发；未设置时间" : "Scheduled; no wake time set"),
-      review: zh ? "审核阶段；查看执行者与交付记录" : "In review; inspect agent and delivery records",
+      review: zh ? "等待审核领取" : "Waiting for a reviewer",
+      running: task.current_run_source_status === "review" ? (zh ? "审核中" : "Reviewing") : task.current_run_source_status === "ready" ? (zh ? "实现中" : "Implementing") : (zh ? "进行中 · 类型未知" : "Running · type unavailable"),
       blocked: zh ? "已阻塞；查看原因与恢复条件" : "Blocked; inspect cause and recovery conditions",
       done: task.latest_summary || (zh ? "查看交付结果与验收记录" : "Inspect delivery and acceptance records"),
     };
@@ -2780,7 +2752,7 @@
     const { t, locale } = useI18n();
     const tasks = props.board.columns.flatMap(function (col) { return col.tasks; });
     if (props.listOrder === "priority") tasks.sort(function (a, b) { return (b.priority || 0) - (a.priority || 0); });
-    const statuses = props.board.columns.map(function (col) { return col.name; });
+    const statuses = props.realStatuses || COLUMN_ORDER;
     return h("table", { className: "hermes-kanban-task-list" },
       h("caption", { className: "sr-only" }, String(locale).startsWith("zh") ? "列表排序只影响此视图，不改变任务调度顺序。" : "List ordering changes this view only, not dispatch order."),
       h("thead", null, h("tr", null, ["", "task", "priority", "agent", "status"].map(function (key) { return h("th", { key: key, scope: "col" }, key ? boardCopy(locale, key) : h("span", { className: "sr-only" }, tx(t, "selected", "Select"))); }))),
@@ -2993,14 +2965,14 @@
     return h("div", { className: "hermes-kanban-stages", role: "group", "aria-label": boardCopy(locale, "columns") },
       props.columns.map(function (col) {
         return h(props.empty ? "span" : "button", {
-          key: col.name, type: props.empty ? undefined : "button", "data-stage": col.name,
+          key: col.name, type: props.empty ? undefined : "button", "data-stage": col.tone || col.name,
           "aria-controls": props.empty ? undefined : "kanban-column-" + col.name,
           onClick: props.empty ? undefined : function () {
             const pane = props.pane.current;
             const target = Array.from(pane.children).find(function (el) { return el.getAttribute("data-kanban-column") === col.name; });
             if (target) pane.scrollTo({ left: target.getBoundingClientRect().left - pane.getBoundingClientRect().left + pane.scrollLeft });
           },
-        }, h("span", null, getColumnLabel(t, col.name, locale)), h("strong", null, col.tasks.length));
+        }, h("span", null, getColumnLabel(t, col.name, locale)), h("strong", null, col.total ?? col.tasks.length));
       }));
   }
 
@@ -3102,7 +3074,7 @@
       return h(Column, {
           key: col.name,
           column: col,
-          statuses: props.board.columns.map(function (item) { return item.name; }),
+          statuses: props.realStatuses || COLUMN_ORDER,
           onDragStart: props.onDragStart, onDragEnd: props.onDragEnd,
           onCreateColumn: props.onCreateColumn,
           hasFilters: props.hasFilters,
@@ -3121,14 +3093,14 @@
     const trash = h(TrashDropZone, { draggingTaskId: props.draggingTaskId, selectedIds: props.selectedIds, onDelete: props.onDelete, onDeleteSelected: props.onDeleteSelected });
     if (props.hasFilters && props.board.columns.every(function (col) { return col.tasks.length === 0; })) return h("div", { className: "hermes-kanban-no-results", role: "status" }, boardCopy(locale, "noMatches"));
     const empty = props.board.columns.every(function (col) { return col.tasks.length === 0; });
-    if (props.view === "list") return empty ? null : h(TaskList, props);
-    const visibleColumns = props.statusFilter ? props.board.columns.filter(function (col) { return col.name === props.statusFilter; }) : props.board.columns;
+    if (["list", "attention", "history"].includes(props.view)) return empty ? h("p", { className: "hermes-kanban-no-results" }, boardCopy(locale, "empty")) : h(TaskList, props);
+    const visibleColumns = props.view === "states" && props.statusFilter ? props.board.columns.filter(function (col) { return col.name === props.statusFilter; }) : props.board.columns;
     return h(React.Fragment, null,
-      h(StageNavigation, { columns: visibleColumns, pane: columnsRef, empty: empty }),
+      props.view === "states" ? h(StageNavigation, { columns: visibleColumns, pane: columnsRef, empty: empty }) : null,
       isScrollable ? h("div", { className: "hermes-kanban-stage-nav" },
         h("span", null, boardCopy(locale, "scroll")),
         ["left", "right"].map(function (direction) { return h("button", { key: direction, type: "button", "aria-label": boardCopy(locale, direction === "left" ? "previous" : "next"), onClick: function () { columnsRef.current.scrollBy({ left: direction === "left" ? -540 : 540 }); } }, h(BoardIcon, { name: direction })); })) : null,
-      !empty && h("div", { ref: columnsRef, role: "region", tabIndex: 0, "aria-label": boardCopy(locale, "columns"), className: cn("hermes-kanban-columns", isScrollable ? "hermes-kanban-columns--scrollable" : "", isPanning ? "hermes-kanban-columns--panning" : ""), onDragStart: handleDragStart, onDragEnd: handleDragEnd, onMouseDown: handleMouseDown }, visibleColumns.map(renderColumn), props.draggingTaskId ? trash : null));
+      (!empty || props.view === "flow") && h("div", { ref: columnsRef, role: "region", tabIndex: 0, "aria-label": boardCopy(locale, "columns"), className: cn("hermes-kanban-columns", isScrollable ? "hermes-kanban-columns--scrollable" : "", isPanning ? "hermes-kanban-columns--panning" : ""), onDragStart: handleDragStart, onDragEnd: handleDragEnd, onMouseDown: handleMouseDown }, visibleColumns.map(renderColumn), props.draggingTaskId ? trash : null));
   }
 
   function Column(props) {
@@ -3155,12 +3127,14 @@
     }, [props.column.name, props.onMove, props.selectedIds, props.onMoveSelected]);
 
     const handleDragOver = function (e) {
+      if (props.column.presentation) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       if (!dragOver) setDragOver(true);
     };
     const handleDragLeave = function () { setDragOver(false); };
     const handleDrop = function (e) {
+      if (props.column.presentation) return;
       e.preventDefault();
       setDragOver(false);
       const taskId = e.dataTransfer.getData(MIME_TASK);
@@ -3185,8 +3159,8 @@
     }, [props.column, props.laneByProfile]);
 
     const isChinese = String(locale).startsWith("zh");
-    const colHelp = isChinese && props.column.name === "review" ? "任务已完成实现，等待审核" : getColumnHelp(t, props.column.name);
-    const colLabel = isChinese && props.column.name === "review" ? "待审核" : getColumnLabel(t, props.column.name);
+    const colHelp = props.column.help || (isChinese && props.column.name === "review" ? "任务已完成实现，等待审核" : getColumnHelp(t, props.column.name));
+    const colLabel = props.column.label || (isChinese && props.column.name === "review" ? "待审核" : getColumnLabel(t, props.column.name));
 
     function renderTask(tk) {
       return h(TaskCard, {
@@ -3199,9 +3173,9 @@
       });
     }
     return h("section", {
-      ref: colRef, id: "kanban-column-" + props.column.name, "data-stage": props.column.name,
+      ref: colRef, id: "kanban-column-" + props.column.name, "data-stage": props.column.tone || props.column.name,
       "aria-labelledby": "kanban-title-" + props.column.name,
-      "data-kanban-column": props.column.name,
+      "data-kanban-column": props.column.presentation ? undefined : props.column.name,
       className: cn(
         "hermes-kanban-column",
         dragOver ? "hermes-kanban-column--drop" : "",
@@ -3221,6 +3195,7 @@
           "aria-label": `Select all tasks in ${colLabel || props.column.name}`,
           checked: props.column.tasks.length > 0 && props.column.tasks.every(function (t) { return props.selectedIds.has(t.id); }),
           onCheckedChange: function () {
+            if (props.column.presentation) { const all = props.column.tasks.every(function (task) { return props.selectedIds.has(task.id); }); props.column.tasks.filter(function (task) { return all || !props.selectedIds.has(task.id); }).forEach(function (task) { props.toggleSelected(task.id, true); }); return; }
             if (props.selectAllInColumn) props.selectAllInColumn(props.column.name);
           },
           onClick: function (e) { e.stopPropagation(); },
@@ -3230,14 +3205,14 @@
           colLabel || props.column.name),
         h("span", { className: "hermes-kanban-column-count",
                     title: `${props.column.tasks.length} task${props.column.tasks.length === 1 ? "" : "s"} in this column` },
-          props.column.tasks.length),
-        h("button", {
+          props.column.total ?? props.column.tasks.length),
+        !props.column.presentation ? h("button", {
           type: "button",
           className: "hermes-kanban-column-add",
           title: tx(t, "createTask", "Create task in this column"),
           "aria-label": tx(t, "createTask", "Create task in this column") + " · " + colLabel,
           onClick: function () { props.onCreateColumn(props.column.name); },
-        }, h(BoardIcon, { name: "plus" })),
+        }, h(BoardIcon, { name: "plus" })) : null,
       ),
       h("div", { className: "hermes-kanban-column-sub" },
         colHelp || ""),

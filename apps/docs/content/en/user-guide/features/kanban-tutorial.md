@@ -20,10 +20,12 @@ Throughout the tutorial, **code blocks labelled `bash` are commands *you* run.**
 
 ![Kanban board overview](/img/kanban-tutorial/01-board-overview.png)
 
-Eight workflow columns, left to right:
+The default Workflow view presents five business groups: **Clarify → Waiting to run → Working → Validation → Completed**. Dependency waits, scheduled waits, and dispatch waits remain distinct on cards inside Waiting to run. A reviewer who has claimed a task appears in Validation even though the underlying status is `running`. Blocked tasks are available under Needs attention, and completed/archived tasks under Delivery history. These views do not alter task execution.
+
+Choose **Original states** to inspect the eight underlying columns, left to right:
 
 - **Triage** — raw ideas. By default the dispatcher auto-runs the **decomposer** on tasks here: the built-in decomposer uses `auxiliary.kanban_decomposer`, reads your agent roster + descriptions, and produces a graph of child tasks routed to the best-fit specialists. The original task is held alive as the parent so its assignee (`kanban.orchestrator_profile`, or the active default agent when unset) wakes back up to judge completion when everything finishes. Flip the **Orchestration: Auto/Manual** pill at the top of the kanban page to switch modes. In Manual mode click **⚗ Decompose** on a card, or run `hermes kanban decompose <id>` / `/kanban decompose <id>`. For single tasks that don't need fan-out, **✨ Specify** does a one-shot spec rewrite (goal, approach, acceptance criteria) and promotes to `todo`. Configure the models under `auxiliary.kanban_decomposer` and `auxiliary.triage_specifier` in `config.yaml`. See [Auto vs Manual orchestration](./kanban#auto-vs-manual-orchestration) in the main Kanban guide.
-- **Todo** — created but waiting on dependencies, or not yet assigned.
+- **Todo** — waiting on dependency gates or manual promotion; a ready task may still be unassigned.
 - **Scheduled** — parked for a scheduled follow-up, with an optional wake deadline.
 - **Ready** — assigned and waiting for the dispatcher to claim.
 - **In progress** — a worker is actively running the task. With "Lanes by profile" on (the default), this column sub-groups by assignee so you can see at a glance what each worker is doing.

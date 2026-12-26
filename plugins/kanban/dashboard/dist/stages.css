@@ -60,3 +60,7 @@
   .hermes-kanban-stages > :is(button, span) { padding: 8px 6px; font-size: 12px; gap: 4px; }
   .hermes-kanban-stages strong { font-size: 15px; }
 }
+.hermes-kanban-column[data-stage] .hermes-kanban-column-sub { overflow-wrap: anywhere; }
+.hermes-kanban-attention-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px; border: 1px solid var(--color-border); background: var(--color-card); }
+.hermes-kanban-attention-strip > button { max-width: 100%; white-space: normal; text-align: left; }
+.hermes-kanban-view-tabs { flex-wrap: wrap; }

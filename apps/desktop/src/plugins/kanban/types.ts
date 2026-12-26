@@ -12,6 +12,7 @@ export interface KanbanTask {
   priority?: number
   tenant?: null | string
   created_at?: number
+  completed_at?: null | number
   latest_summary?: null | string
   comment_count?: number
   link_counts?: { parents: number; children: number }
@@ -24,6 +25,9 @@ export interface KanbanTask {
   /** Start of the CURRENT run row; null/absent when the task has no active
    *  run (or the backend predates it) — the clock falls back to started_at. */
   current_run_started_at?: null | number
+  /** Claim source for this run; absent on older backends, never inferred from the agent name. */
+  current_run_source_status?: 'ready' | 'review' | null
+  pending_dependency_count?: number
   worker_pid?: null | number
   last_heartbeat_at?: null | number
   /** Typed block reason set by the backend on kanban_block (one of

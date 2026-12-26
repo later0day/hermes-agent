@@ -22,6 +22,7 @@ interface TaskFixture {
   current_run_started_at?: number
   last_heartbeat_at?: number
   last_failure_error?: string
+  current_run_source_status?: 'ready' | 'review' | null
 }
 const statuses = ['triage', 'todo', 'scheduled', 'ready', 'running', 'blocked', 'review', 'done']
 let tasks: TaskFixture[]
@@ -118,9 +119,13 @@ describe('Kanban task decisions', () => {
     expect(submit.disabled).toBe(false)
     expect(vi.mocked(fetchJSON).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
     const workspace = dialog.querySelector<HTMLButtonElement>('[role="combobox"]')!
-    await act(async () => { workspace.click() })
+    await act(async () => {
+      workspace.click()
+    })
     expect(dialog.querySelector('[role="listbox"]')).not.toBeNull()
-    await act(async () => { workspace.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    await act(async () => {
+      workspace.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
     expect(document.querySelector('[role="dialog"]')).toBe(dialog)
     expect(dialog.querySelector('[role="listbox"]')).toBeNull()
     expect(element<HTMLTextAreaElement>('#kanban-requirement-title').value).toBe('Keep this requirement after failure')
@@ -156,22 +161,61 @@ describe('Kanban task decisions', () => {
       }
     ]
     await mount()
+    await click('Original states')
     expect(host.querySelectorAll('[data-kanban-column]')).toHaveLength(8)
     await click('List')
     const table = element<HTMLTableElement>('table')
     expect(table.textContent).toContain('Current run started')
     expect(table.textContent).toContain('Last heartbeat')
     expect(table.textContent).toContain('Credentials must be configured')
-    expect(table.textContent).toContain('In review; inspect agent and delivery records')
+    expect(table.textContent).toContain('Waiting for a reviewer')
     expect(table.textContent).not.toContain('Waiting for your approval')
     const status = element<HTMLButtonElement>('[role="combobox"][aria-label="Change status: Blocked example"]')
-    await act(async () => { status.click() })
-    const ready = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(option => option.textContent === 'Ready')!
-    await act(async () => { ready.click() })
+    await act(async () => {
+      status.click()
+    })
+    const ready = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      option => option.textContent === 'Ready'
+    )!
+    await act(async () => {
+      ready.click()
+    })
     const patch = vi
       .mocked(fetchJSON)
       .mock.calls.find(([url, options]) => String(url).includes('/tasks/blocked-task') && options?.method === 'PATCH')
     expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ status: 'ready' })
     expect(host.querySelector('.hermes-kanban-drawer')).toBeNull()
+  })
+  it('shows five workflow groups and keeps blocked tasks in the attention view', async () => {
+    tasks = [
+      {
+        id: 'scheduled',
+        title: 'Wait for time',
+        status: 'scheduled',
+        priority: 1,
+        assignee: 'engineer',
+        created_at: 1
+      },
+      {
+        id: 'reviewing',
+        title: 'Review in progress',
+        status: 'running',
+        current_run_source_status: 'review',
+        priority: 1,
+        assignee: 'engineer',
+        created_at: 1
+      },
+      { id: 'blocked', title: 'Missing input', status: 'blocked', priority: 1, assignee: 'engineer', created_at: 1 }
+    ]
+    await mount()
+    expect(host.querySelectorAll('.hermes-kanban-column')).toHaveLength(5)
+    expect(element<HTMLElement>('#kanban-column-waiting').textContent).toContain('Wait for time')
+    expect(element<HTMLElement>('#kanban-column-validation').textContent).toContain('Review in progress')
+    expect(element<HTMLElement>('.hermes-kanban-attention-strip').textContent).toContain('Missing input')
+    expect(host.querySelector('#kanban-column-working [data-task-id="reviewing"]')).toBeNull()
+    await click('Needs attention')
+    expect(element<HTMLTableElement>('table').textContent).toContain('Missing input')
+    expect(element<HTMLTableElement>('table').textContent).not.toContain('Wait for time')
+    expect(vi.mocked(fetchJSON).mock.calls.some(([, options]) => options?.method === 'PATCH')).toBe(false)
   })
 })

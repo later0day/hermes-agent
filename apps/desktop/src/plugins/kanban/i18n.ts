@@ -8,7 +8,10 @@
 import { type PluginLocaleBundles, type PluginTranslate, usePluginI18n } from '@hermes/plugin-sdk'
 import { useMemo } from 'react'
 
+import { presentationCopy, type PresentationText } from './presentation-copy'
+
 type KanbanMessages = {
+  flow: PresentationText
   nav: string
   openBoard: string
   /** Command label — shows in the ⌘K palette AND as the keybind panel row,
@@ -231,6 +234,7 @@ type KanbanMessages = {
 }
 
 export const en: KanbanMessages = {
+  flow: presentationCopy['en'],
   nav: 'Kanban',
   openBoard: 'Kanban: Open board',
   newTaskCommand: 'Kanban: New task',
@@ -238,7 +242,7 @@ export const en: KanbanMessages = {
   col: {
     triage: { label: 'Triage', help: 'Raw ideas — a specifier fleshes out the spec.' },
     todo: { label: 'Todo', help: 'Waiting on dependencies, or unassigned.' },
-    scheduled: { label: 'Scheduled', help: 'Waiting for a scheduled time to arrive.' },
+    scheduled: { label: 'Scheduled wait', help: 'Waiting for a scheduled time to arrive.' },
     ready: { label: 'Ready', help: 'Dependencies satisfied — assign a profile and the dispatcher runs it.' },
     running: { label: 'Running', help: 'Claimed by a worker — an agent is on it. Set by the dispatcher.' },
     blocked: { label: 'Blocked', help: 'The worker asked for human input.' },
@@ -264,7 +268,7 @@ export const en: KanbanMessages = {
   deselect: 'Deselect',
   moveTo: label => `Move to ${label}`,
   delete: 'Delete',
-  reviewChecking: 'A review agent is checking the completed work.',
+  reviewChecking: 'Waiting for a review agent to claim the work.',
   attachedTip: name => `${name} is attached — the dispatcher hands this over on its next tick (≤1m).`,
   orchestratorTip: name => `${name} (the orchestrator) picks this up on the next tick and writes the spec.`,
   autoAssignTip: name => `Auto-assigns to “${name}” (kanban.default_assignee) on the next dispatch tick.`,
@@ -431,7 +435,8 @@ export const en: KanbanMessages = {
   deleteBoardConfirm: 'The board is archived, not erased — its tasks and attachments stay on disk and can be restored.',
   boardArchived: path => `Board archived to ${path}`,
   boardSettingsFor: name => `Board settings — ${name}`,
-  projectOwnerMissing: agent => `This board's project belonged to agent “${agent}”, which no longer has it. New tasks are refused until you pick a project here.`,
+  projectOwnerMissing: agent =>
+    `This board's project belonged to agent “${agent}”, which no longer has it. New tasks are refused until you pick a project here.`,
   name: 'Name',
   boardNamePlaceholder: 'Board name',
   slug: slug => `slug: ${slug}`,
@@ -464,6 +469,7 @@ export const en: KanbanMessages = {
 }
 
 const ja: KanbanMessages = {
+  flow: presentationCopy['ja'],
   nav: 'カンバン',
   openBoard: 'カンバン: ボードを開く',
   newTaskCommand: 'カンバン: 新しいタスク',
@@ -497,7 +503,7 @@ const ja: KanbanMessages = {
   deselect: '選択解除',
   moveTo: label => `${label} へ移動`,
   delete: '削除',
-  reviewChecking: 'レビューエージェントが完了した作業を確認中です。',
+  reviewChecking: 'レビュー担当の領取を待っています。',
   attachedTip: name => `${name} が担当 — ディスパッチャが次のティック（≤1分）で引き渡します。`,
   orchestratorTip: name => `${name}（オーケストレーター）が次のティックでこれを取得し、仕様を書きます。`,
   autoAssignTip: name => `次のディスパッチティックで「${name}」（kanban.default_assignee）に自動割り当てされます。`,
@@ -663,7 +669,8 @@ const ja: KanbanMessages = {
   deleteBoardConfirm: 'ボードは消去されずアーカイブされます。タスクと添付ファイルはディスクに残り、復元できます。',
   boardArchived: path => `ボードを ${path} にアーカイブしました`,
   boardSettingsFor: name => `ボード設定 — ${name}`,
-  projectOwnerMissing: agent => `このボードのプロジェクトはエージェント「${agent}」のものでしたが、そのエージェントにはもうありません。ここでプロジェクトを選び直すまで新しいタスクは作成できません。`,
+  projectOwnerMissing: agent =>
+    `このボードのプロジェクトはエージェント「${agent}」のものでしたが、そのエージェントにはもうありません。ここでプロジェクトを選び直すまで新しいタスクは作成できません。`,
   name: '名前',
   boardNamePlaceholder: 'ボード名',
   slug: slug => `slug: ${slug}`,
@@ -696,6 +703,7 @@ const ja: KanbanMessages = {
 }
 
 const zh: KanbanMessages = {
+  flow: presentationCopy['zh'],
   nav: '看板',
   openBoard: '看板：打开面板',
   newTaskCommand: '看板：新建任务',
@@ -729,7 +737,7 @@ const zh: KanbanMessages = {
   deselect: '取消选择',
   moveTo: label => `移动到 ${label}`,
   delete: '删除',
-  reviewChecking: '审查代理正在检查已完成的工作。',
+  reviewChecking: '等待审核 Agent 领取任务。',
   attachedTip: name => `${name} 已接手 — 调度器将在下一个周期（≤1 分钟）移交。`,
   orchestratorTip: name => `${name}（编排者）将在下一个周期领取并撰写规格。`,
   autoAssignTip: name => `将在下一个调度周期自动分配给“${name}”（kanban.default_assignee）。`,
@@ -893,7 +901,8 @@ const zh: KanbanMessages = {
   deleteBoardConfirm: '面板会被归档而非清除，其任务和附件仍保留在磁盘上，可以恢复。',
   boardArchived: path => `面板已归档至 ${path}`,
   boardSettingsFor: name => `面板设置 — ${name}`,
-  projectOwnerMissing: agent => `此面板的项目属于智能体“${agent}”，但该智能体已不再拥有它。在此重新选择项目之前，无法新建任务。`,
+  projectOwnerMissing: agent =>
+    `此面板的项目属于智能体“${agent}”，但该智能体已不再拥有它。在此重新选择项目之前，无法新建任务。`,
   name: '名称',
   boardNamePlaceholder: '面板名称',
   slug: slug => `slug: ${slug}`,
@@ -925,6 +934,7 @@ const zh: KanbanMessages = {
 }
 
 const zhHant: KanbanMessages = {
+  flow: presentationCopy['zh-hant'],
   nav: '看板',
   openBoard: '看板：開啟面板',
   newTaskCommand: '看板：新增任務',
@@ -932,7 +942,7 @@ const zhHant: KanbanMessages = {
   col: {
     triage: { label: '分類', help: '原始想法 — 由細化代理整理出規格。' },
     todo: { label: '待辦', help: '等待相依項目，或未指派。' },
-    scheduled: { label: '已排程', help: '等待預定時間到來。' },
+    scheduled: { label: '定時等待', help: '等待預定時間到來。' },
     ready: { label: '就緒', help: '相依項目已滿足 — 指派一個設定檔，排程器便會執行它。' },
     running: { label: '執行中', help: '已被工作單元領取 — 有代理在處理。由排程器設定。' },
     blocked: { label: '受阻', help: '工作單元需要人工輸入。' },
@@ -958,7 +968,7 @@ const zhHant: KanbanMessages = {
   deselect: '取消選取',
   moveTo: label => `移至 ${label}`,
   delete: '刪除',
-  reviewChecking: '審查代理正在檢查已完成的工作。',
+  reviewChecking: '等待審核 Agent 領取任務。',
   attachedTip: name => `${name} 已接手 — 排程器將在下一個週期（≤1 分鐘）移交。`,
   orchestratorTip: name => `${name}（編排者）將在下一個週期領取並撰寫規格。`,
   autoAssignTip: name => `將在下一個排程週期自動指派給「${name}」（kanban.default_assignee）。`,
@@ -1122,7 +1132,8 @@ const zhHant: KanbanMessages = {
   deleteBoardConfirm: '面板會被封存而非清除，其任務和附件仍保留在磁碟上，可以還原。',
   boardArchived: path => `面板已封存至 ${path}`,
   boardSettingsFor: name => `面板設定 — ${name}`,
-  projectOwnerMissing: agent => `此面板的專案屬於代理「${agent}」，但該代理已不再擁有它。在此重新選擇專案之前，無法新增任務。`,
+  projectOwnerMissing: agent =>
+    `此面板的專案屬於代理「${agent}」，但該代理已不再擁有它。在此重新選擇專案之前，無法新增任務。`,
   name: '名稱',
   boardNamePlaceholder: '面板名稱',
   slug: slug => `slug: ${slug}`,

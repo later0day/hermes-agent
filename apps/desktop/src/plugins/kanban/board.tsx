@@ -86,6 +86,7 @@ import { BoardSwitcher } from './board-switcher'
 import { TaskDrawer } from './drawer'
 import { EMPTY_OVERRIDE, ModelOverrideField, overrideCreateFields, type TaskModelOverride } from './model-override'
 import { OrchestrationPanel } from './orchestration'
+import type { BoardView } from './presentation'
 import { columnMeta, type KanbanBoard, type KanbanTask, type TaskEstimate } from './types'
 import {
   $newTaskLane,
@@ -102,10 +103,12 @@ import {
   PriorityGlyph,
   RunClock,
   shortId,
+  StatusMenu,
   useDefaultAssignee,
   useKanban,
   useOrchestration
 } from './ui'
+import { AutomationSummary, TaskExecutionState, WorkflowBoard, WorkflowTabs } from './workflow-view'
 
 // ── optimistic board edits (reconciled by the follow-up refresh) ─────────────
 
@@ -279,7 +282,7 @@ function Card({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            'group relative flex cursor-grab flex-col gap-2 rounded-md border border-(--ui-stroke-tertiary) border-l-2 bg-(--ui-bg-elevated) p-2.5',
+            'group relative flex cursor-grab flex-col gap-2 rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) p-2.5',
             // Hover matches the provider-picker rows: a quiet primary fill;
             // selected = the theme's focus color (same as a focused input).
             'transition-colors hover:bg-primary/[0.06] active:cursor-grabbing',
@@ -297,7 +300,7 @@ function Card({
             event.dataTransfer.setDragImage(event.currentTarget, event.nativeEvent.offsetX, event.nativeEvent.offsetY)
             setDragging(true)
           }}
-          style={{ '--kanban-tone': meta.tone, borderLeftColor: meta.tone } as CSSProperties}
+          style={{ '--kanban-tone': meta.tone } as CSSProperties}
         >
           {/* Machine-activity arc: animates ONLY while an agent is actually on
               the card (claimed + working; amber when the heartbeat is gone).
@@ -307,10 +310,14 @@ function Card({
           {(arc === 'running' || arc === 'stale') && !dragging && !selected && (
             <span aria-hidden className={cn('kanban-arc', arc === 'stale' && 'kanban-arc--stale')} />
           )}
+          <div onClick={event => event.stopPropagation()}>
+            <StatusMenu columns={columns} onMove={status => onMove(task.id, status)} status={task.status} />
+          </div>
           <KanbanCardBadges card={task} tenants={tenants} />
-          <span className="line-clamp-2 text-[0.8125rem] font-medium leading-snug text-foreground">
+          <button className="line-clamp-2 text-left text-sm font-medium leading-relaxed text-foreground" type="button">
             {task.title || task.id}
-          </span>
+          </button>
+          <TaskExecutionState task={task} />
           {summary && (
             <span className="line-clamp-2 text-[0.6875rem] leading-snug text-(--ui-text-tertiary)">{summary}</span>
           )}
@@ -697,6 +704,7 @@ function NewTaskDialog({
         <DialogHeader>
           <DialogTitle>{target ? k.newTaskIn(columnLabel(k, target)) : k.newTask}</DialogTitle>
         </DialogHeader>
+        <AutomationSummary enabled={isTriage} />
         <div className="flex max-h-[min(72vh,44rem)] flex-col gap-3 overflow-y-auto pr-0.5">
           <Input
             autoFocus
@@ -1105,12 +1113,14 @@ export function KanbanBoardPage() {
   const scope = useKanbanScope()
   const slug = useValue($boardSlug)
   const [archived, setArchived] = useState(false)
+  const [view, setView] = useState<BoardView>('flow')
+  const includeArchived = archived || view === 'history'
 
   // Live updates ride the events socket (bindApi); this interval is only the
   // slow heartbeat for socketless paths (OAuth remotes, dropped connections).
   const { data: board, error } = useQuery({
-    queryFn: () => fetchBoard(archived),
-    queryKey: boardKey(scope, slug, archived),
+    queryFn: () => fetchBoard(includeArchived),
+    queryKey: boardKey(scope, slug, includeArchived),
     refetchInterval: 60_000
   })
 
@@ -1209,18 +1219,18 @@ export function KanbanBoardPage() {
   const moveMut = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => patchTask(id, { status }),
     onMutate: async ({ id, status }) => {
-      await qc.cancelQueries({ queryKey: boardKey(scope, slug, archived) })
-      const previous = qc.getQueryData<KanbanBoard>(boardKey(scope, slug, archived))
+      await qc.cancelQueries({ queryKey: boardKey(scope, slug, includeArchived) })
+      const previous = qc.getQueryData<KanbanBoard>(boardKey(scope, slug, includeArchived))
 
       if (previous) {
-        qc.setQueryData(boardKey(scope, slug, archived), moveCard(previous, id, status))
+        qc.setQueryData(boardKey(scope, slug, includeArchived), moveCard(previous, id, status))
       }
 
       return { previous }
     },
     onError: (err, _vars, context) => {
       if (context?.previous) {
-        qc.setQueryData(boardKey(scope, slug, archived), context.previous)
+        qc.setQueryData(boardKey(scope, slug, includeArchived), context.previous)
       }
 
       host.notify({ kind: 'error', message: errText(err) })
@@ -1234,18 +1244,18 @@ export function KanbanBoardPage() {
   const deleteMut = useMutation({
     mutationFn: (id: string) => deleteTask(id),
     onMutate: async id => {
-      await qc.cancelQueries({ queryKey: boardKey(scope, slug, archived) })
-      const previous = qc.getQueryData<KanbanBoard>(boardKey(scope, slug, archived))
+      await qc.cancelQueries({ queryKey: boardKey(scope, slug, includeArchived) })
+      const previous = qc.getQueryData<KanbanBoard>(boardKey(scope, slug, includeArchived))
 
       if (previous) {
-        qc.setQueryData(boardKey(scope, slug, archived), removeCard(previous, id))
+        qc.setQueryData(boardKey(scope, slug, includeArchived), removeCard(previous, id))
       }
 
       return { previous }
     },
     onError: (err, _id, context) => {
       if (context?.previous) {
-        qc.setQueryData(boardKey(scope, slug, archived), context.previous)
+        qc.setQueryData(boardKey(scope, slug, includeArchived), context.previous)
       }
 
       host.notify({ kind: 'error', message: errText(err) })
@@ -1280,7 +1290,7 @@ export function KanbanBoardPage() {
   // board with no work at all, auto is disabled — a wall of rails teaches
   // nothing, so a fresh board shows its full structure instead.
   const laneOverrides = useValue($collapsedLanes)
-  const boardHasWork = (board?.columns.reduce((sum, col) => sum + col.tasks.length, 0) ?? 0) > 0
+  const boardHasWork = parentOptions.length > 0
 
   // An override only lives for the lane's current empty/non-empty phase: when
   // emptiness flips (last card dragged out, first card dropped in) the stale
@@ -1387,6 +1397,8 @@ export function KanbanBoardPage() {
       {settingsOpen && <OrchestrationPanel />}
 
       {board && <Intro />}
+      <WorkflowTabs onChange={setView} value={view} />
+      <AutomationSummary />
 
       {errorMessage && !board ? (
         <div className="grid flex-1 place-items-center">
@@ -1396,6 +1408,26 @@ export function KanbanBoardPage() {
         <div className="grid flex-1 place-items-center">
           <Loader type="lemniscate-bloom" />
         </div>
+      ) : view !== 'states' ? (
+        <WorkflowBoard
+          board={filtered}
+          onOpen={setOpenId}
+          onView={setView}
+          renderTask={task => (
+            <Card
+              columns={columnNames}
+              key={task.id}
+              onDelete={id => deleteMut.mutate(id)}
+              onMove={onMove}
+              onOpen={setOpenId}
+              onToggleSelect={toggleSelect}
+              selected={selected.has(task.id)}
+              task={task}
+              tenants={filtered.tenants}
+            />
+          )}
+          view={view}
+        />
       ) : total === 0 ? (
         <div className="grid flex-1 place-items-center px-4 text-center">
           <div className="flex flex-col items-center gap-2">
