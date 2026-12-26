@@ -68,6 +68,13 @@ def _waiting_turn(authority, ref, live):
             live.background_wait = None
 
 
+def wake_for_queued_person(authority, ref, row):
+    """Use the committed admission to wake a plugin turn without reading its ledger again."""
+    from gateway.session_unattended_unknown import is_unattended
+    if row['status'] == 'queued' and not is_unattended(row):
+        wake_background_wait(authority, ref, person_input=True)
+
+
 def wake_background_wait(authority, ref, *, person_input=False):
     """A plugin turn of *ref* waiting for background work stops waiting once a person's input is
     queued behind it (from ``SessionAuthority._schedule``, every admission's arrival signal) or,

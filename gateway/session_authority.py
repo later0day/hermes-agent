@@ -22,6 +22,7 @@ from gateway.session_contract import (
     CANONICAL_GATEWAY_PROTOCOL, SUBSCRIPTION_REQUIRED, AdmissionReceipt, PendingAdmission, SessionActor, SessionHandle,
     SessionRef, Submission, SubscriptionSnapshot)
 from gateway.run_inbound_reaped import evict_reaped_agent_off_loop
+from gateway.run_plugin_injection import wake_for_queued_person
 from gateway.session_backfills.legacy_rows import backfill_compression_created_sources, backfill_legacy_session_owners
 from gateway.session_events import READ_THEN_LOCK_READS, Overtaken, SessionEvents
 from gateway import session_input_cancel, session_queue_hold
@@ -985,12 +986,7 @@ class SessionAuthority:
             if row['status'] == 'queued' and (committed := getattr(event, '_on_commit', None)) is not None:
                 committed()  # a queued slash command's ack follows its commit (``_queue_command_turn``)
             mark_producer_admission(self, event, row)
-        if row['status'] == 'queued':
-            from gateway.session_unattended_unknown import is_unattended
-            if not is_unattended(row):
-                # The committed row already proves a person arrived; do not re-read the ledger to wake a plugin turn.
-                from gateway.run_plugin_injection import wake_background_wait
-                wake_background_wait(self, ref, person_input=True)
+        wake_for_queued_person(self, ref, row)
         self._publish_pending(ref)
         return self._receipt(row)
 
