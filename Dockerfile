@@ -312,6 +312,7 @@ RUN node scripts/build/node-deps.mjs --source /opt/hermes --workspace ui-tui --w
 
 COPY pyproject.toml uv.lock ./
 COPY web/ web/
+COPY apps/docs/ apps/docs/
 COPY ui-tui/ ui-tui/
 COPY scripts/build/*.mjs scripts/build/
 COPY scripts/generate-icons.mjs scripts/generate_icons.py scripts/
