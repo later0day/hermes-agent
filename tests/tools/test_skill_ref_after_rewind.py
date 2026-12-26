@@ -153,7 +153,7 @@ async def test_gateway_rewind_after_compression(skill, monkeypatch):
     target = next(m["id"] for m in transcript_rows(store, child) if m["content"] == "read guide")
     row = session_row(store, sid)
     owner = AuthorityConnection(authority, object(), {
-        "provider": "local", "user_id": "owner", "profile_id": "fixture", "instance_id": authority.instance_id,
+        "provider": "local", "user_id": "owner", "profile_id": authority.profile_id, "instance_id": authority.instance_id,
         "capabilities": ["session:create", "session:read", "session:submit", "session:control"]})
     _viewed(child)
     try:
