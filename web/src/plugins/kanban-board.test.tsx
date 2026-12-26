@@ -29,7 +29,7 @@ let root: Root
 let host: HTMLDivElement
 
 function element<T extends Element>(selector: string): T {
-  const result = host.querySelector<T>(selector)
+  const result = document.querySelector<T>(selector)
   if (!result) throw new Error(`Missing control: ${selector}`)
   return result
 }
@@ -106,6 +106,7 @@ describe('Kanban task decisions', () => {
     expect(host.textContent).toContain('eligible for automatic decomposition')
     await click('Add requirement')
     const dialog = element<HTMLElement>('[role="dialog"]')
+    expect(dialog.dataset.slot).toBe('dialog-content')
     expect(dialog.textContent).toContain('eligible for automatic decomposition')
     await change('#kanban-requirement-title', 'Keep this requirement after failure')
     const submit = element<HTMLButtonElement>('button[type="submit"]')
@@ -116,6 +117,13 @@ describe('Kanban task decisions', () => {
     expect(dialog.textContent).toContain('Please retry; the request was not saved')
     expect(submit.disabled).toBe(false)
     expect(vi.mocked(fetchJSON).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
+    const workspace = dialog.querySelector<HTMLButtonElement>('[role="combobox"]')!
+    await act(async () => { workspace.click() })
+    expect(dialog.querySelector('[role="listbox"]')).not.toBeNull()
+    await act(async () => { workspace.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    expect(document.querySelector('[role="dialog"]')).toBe(dialog)
+    expect(dialog.querySelector('[role="listbox"]')).toBeNull()
+    expect(element<HTMLTextAreaElement>('#kanban-requirement-title').value).toBe('Keep this requirement after failure')
   })
   it('keeps exact states and exposes runtime evidence and a non-drag transition', async () => {
     tasks = [
@@ -156,7 +164,10 @@ describe('Kanban task decisions', () => {
     expect(table.textContent).toContain('Credentials must be configured')
     expect(table.textContent).toContain('In review; inspect agent and delivery records')
     expect(table.textContent).not.toContain('Waiting for your approval')
-    await change('select[aria-label="Change status: Blocked example"]', 'ready')
+    const status = element<HTMLButtonElement>('[role="combobox"][aria-label="Change status: Blocked example"]')
+    await act(async () => { status.click() })
+    const ready = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(option => option.textContent === 'Ready')!
+    await act(async () => { ready.click() })
     const patch = vi
       .mocked(fetchJSON)
       .mock.calls.find(([url, options]) => String(url).includes('/tasks/blocked-task') && options?.method === 'PATCH')
