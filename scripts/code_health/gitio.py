@@ -193,6 +193,37 @@ def tracked_files(repo: Path, tree: str | None) -> list[str]:
     return [p for p in git(repo, "ls-tree", "-r", "--name-only", "-z", tree).split("\0") if p]
 
 
+def read_files(repo: Path, tree: str | None, paths: list[str]) -> dict[str, str]:
+    """Read a revision's blobs in one Git process, preserving arbitrary path and blob bytes."""
+    if tree is None:
+        return {path: text for path in paths if (text := read_file(repo, tree, path)) is not None}
+    if not paths:
+        return {}
+    requests = [f"{tree}:{path}".encode() for path in paths]
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch", "--buffer", "-z"],
+        cwd=repo,
+        input=b"\0".join(requests) + b"\0",
+        capture_output=True,
+        timeout=120,
+        check=True,
+    )
+    contents = {}
+    offset = 0
+    for path, request in zip(paths, requests):
+        missing = request + b" missing\n"
+        if proc.stdout.startswith(missing, offset):
+            offset += len(missing)
+            continue
+        end = proc.stdout.index(b"\n", offset)
+        _, kind, size = proc.stdout[offset:end].split()
+        start = end + 1
+        offset = start + int(size) + 1
+        if kind == b"blob":
+            contents[path] = proc.stdout[start:offset - 1].decode("utf-8-sig", errors="replace")
+    return contents
+
+
 def first_party_names(repo: Path, tree: str | None) -> frozenset[str]:
     """Top-level import names a tree ships: ``NAME/__init__.py`` or ``NAME.py`` at its root."""
     names = set()

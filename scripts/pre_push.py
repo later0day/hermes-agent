@@ -20,6 +20,7 @@ import argparse
 import ast
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -145,6 +146,7 @@ class CheckJob:
     label: str
     argv: tuple[str, ...]
     cwd: Path
+    timeout: float = 300
 
 
 def _is_zero_sha(sha: str | None) -> bool:
@@ -525,7 +527,7 @@ def plan_checks(
         guards_argv = [sys.executable, str(repo / "scripts/check"), "--only", ",".join(guards)]
         if base != _EMPTY_TREE:
             guards_argv.extend(["--base", base])
-        jobs.append(CheckJob(f"fast guards ({','.join(guards)})", tuple(guards_argv), repo))
+        jobs.append(CheckJob(f"fast guards ({','.join(guards)})", tuple(guards_argv), repo, timeout=960))
 
     js_jobs, notes = _plan_js_jobs(
         repo, changed, existing_set, base, has_js_tools=has_js_tools, oxlint_bin=oxlint_bin
@@ -534,22 +536,59 @@ def plan_checks(
     return jobs, notes
 
 
+def _kill_job(proc: subprocess.Popen) -> None:
+    """Terminate the check's entire process tree before collecting its output."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        finally:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+    else:
+        kill_group = getattr(os, "killpg", None)
+        if kill_group is None:
+            proc.kill()
+            return
+        try:
+            kill_group(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        except ProcessLookupError:
+            pass
+
+
 def _run_job(job: CheckJob, env: dict[str, str] | None = None) -> tuple[CheckJob, int, str, float]:
     t0 = time.monotonic()
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         list(job.argv),
         cwd=job.cwd,
         env=env,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
         stdin=subprocess.DEVNULL,
-        timeout=300,
-        check=False,
+        start_new_session=sys.platform != "win32",
     )
+    try:
+        stdout, stderr = proc.communicate(timeout=job.timeout)
+    except subprocess.TimeoutExpired:
+        _kill_job(proc)
+        stdout, stderr = proc.communicate(timeout=10)
+        output = (stdout + stderr).strip()
+        return job, 124, f"{output}\nTimed out after {job.timeout:g}s; terminated check process tree.".strip(), time.monotonic() - t0
+    except BaseException:
+        _kill_job(proc)
+        proc.communicate(timeout=10)
+        raise
     elapsed = time.monotonic() - t0
-    return job, proc.returncode, (proc.stdout + proc.stderr).strip(), elapsed
+    return job, proc.returncode, (stdout + stderr).strip(), elapsed
 
 
 def _execute_jobs(
@@ -753,15 +792,11 @@ def _judge_commit_snapshot(
         else:
             run_env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE")}
             run_env["GIT_DIR"] = git_dir
-            proc = subprocess.run(
-                check_argv,
-                cwd=tree_dir,
-                env=run_env,
-                stdin=subprocess.DEVNULL,
-                timeout=900,
-                check=False,
+            _, check_rc, output, _ = _run_job(
+                CheckJob("snapshot guards", tuple(check_argv), tree_dir, timeout=1860), env=run_env
             )
-            check_rc = proc.returncode
+            if output:
+                print(output)
         js_rc = _run_snapshot_js_lane(repo, tree_dir, git_dir, index_file, effective_base, changed, dry_run=dry_run)
         return check_rc if check_rc != 0 else js_rc
 

@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import ast
 import io
+import os
 import tokenize
 import json
 import re
 import tempfile
 import warnings
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
+from multiprocessing import get_context
 from pathlib import Path
 
 from hermes_agent.compat.paths import original_path
 from scripts.code_health import py_rules, py_structure
 from scripts.code_health.config import RULES, RULES_BY_ID, in_scope, rule_applies, rule_applies_after_a_move
-from scripts.code_health.gitio import read_file
+from scripts.code_health.gitio import read_files
 from scripts.code_health.model import FileMeasure, Unit
 from scripts.code_health.ruff_runner import run_ruff
 from scripts.code_health.ts_measure import measure_ts
@@ -124,12 +128,7 @@ class Measurer:
         return self._measure(tree, paths, rule_applies_after_a_move)
 
     def _measure(self, tree: str | None, paths: list[str], applies) -> dict[str, FileMeasure]:
-        contents = {}
-        for path in paths:
-            if in_scope(path):
-                text = read_file(self.repo, tree, path)
-                if text is not None:
-                    contents[path] = text
+        contents = read_files(self.repo, tree, [path for path in paths if in_scope(path)])
         if tree is None:
             return self._measure_in(self.repo, contents, applies)
         with tempfile.TemporaryDirectory(prefix="code-health-") as tmp:
@@ -147,12 +146,26 @@ class Measurer:
         py = sorted(p for p in contents if in_scope(p) == "py")
         ts = sorted(p for p in contents if in_scope(p) == "ts")
         ruff_out = run_ruff(self.ruff, root, py) if py else {}
-        for path in py:
-            self._python(result[path], contents[path], ruff_out.get(path), applies)
+        workers = min(8, os.cpu_count() or 1) if len(py) >= 128 else 1
+        if workers > 1:
+            with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as pool:
+                measured = pool.map(
+                    self._python_measure,
+                    (result[path] for path in py), (contents[path] for path in py),
+                    (ruff_out.get(path) for path in py), repeat(applies), chunksize=16,
+                )
+                result.update((fm.path, fm) for fm in measured)
+        else:
+            for path in py:
+                self._python(result[path], contents[path], ruff_out.get(path), applies)
         ts_out = measure_ts(self.repo, root, ts) if ts else {}
         for path in ts:
             self._typescript(result[path], ts_out.get(path))
         return result
+
+    def _python_measure(self, fm: FileMeasure, text: str, ruff_file, applies) -> FileMeasure:
+        self._python(fm, text, ruff_file, applies)
+        return fm
 
     def _python(self, fm: FileMeasure, text: str, ruff_file, applies) -> None:
         fm.metrics["FILE_LINES"] = len(fm.lines)

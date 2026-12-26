@@ -21,6 +21,46 @@ def _env() -> dict[str, str]:
     return env
 
 
+def test_timed_out_job_reports_failure_and_preserves_output(tmp_path):
+    job = pre_push.CheckJob(
+        "blocked check",
+        (pre_push.sys.executable, "-u", "-c",
+         "import threading; print('check started', flush=True); threading.Event().wait()"),
+        tmp_path,
+        timeout=2,
+    )
+    _, code, output, _ = pre_push._run_job(job)
+    assert code == 124
+    assert "check started" in output
+    assert "Timed out after 2s" in output
+
+
+@pytest.mark.platforms("posix")
+def test_timed_out_job_terminates_descendants_holding_output_pipes(tmp_path):
+    import psutil
+
+    pid_file = tmp_path / "child.pid"
+    child = "import threading; threading.Event().wait()"
+    parent = (
+        "import pathlib, subprocess, sys, threading; "
+        f"child = subprocess.Popen([sys.executable, '-c', {child!r}]); "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid)); "
+        "threading.Event().wait()"
+    )
+    job = pre_push.CheckJob("spawning check", (pre_push.sys.executable, "-c", parent), tmp_path, timeout=2)
+    child_pid = None
+    try:
+        _, code, output, _ = pre_push._run_job(job)
+        child_pid = int(pid_file.read_text())
+        assert code == 124 and "terminated check process tree" in output
+        assert not psutil.pid_exists(child_pid) or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    finally:
+        if child_pid is None and pid_file.exists():
+            child_pid = int(pid_file.read_text())
+        if child_pid is not None and psutil.pid_exists(child_pid):
+            psutil.Process(child_pid).kill()
+
+
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
         ["git", *args],
