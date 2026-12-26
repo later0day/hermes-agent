@@ -1,0 +1,62 @@
+/* Stage identity is shared by the overview, columns and task controls. */
+.hermes-kanban { --kanban-stage: var(--color-muted-foreground); }
+.hermes-kanban [data-stage="triage"] { --kanban-stage: #b47dd6; }
+.hermes-kanban [data-stage="todo"], .hermes-kanban [data-stage="scheduled"] { --kanban-stage: var(--color-muted-foreground); }
+.hermes-kanban [data-stage="ready"] { --kanban-stage: #d4b348; }
+.hermes-kanban [data-stage="running"] { --kanban-stage: #3fb97d; }
+.hermes-kanban [data-stage="blocked"] { --kanban-stage: var(--color-destructive, #d14a4a); }
+.hermes-kanban [data-stage="review"] { --kanban-stage: #48b0c4; }
+.hermes-kanban [data-stage="done"] { --kanban-stage: #4a8cd1; }
+.hermes-kanban [data-stage="archived"] { --kanban-stage: var(--color-border); }
+.hermes-kanban-stages {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 7px;
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  padding: 10px 0;
+  background: var(--color-background);
+}
+.hermes-kanban-stages > :is(button, span) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid color-mix(in srgb, var(--kanban-stage) 65%, var(--color-border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--kanban-stage) 16%, var(--color-background));
+  color: var(--color-foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  letter-spacing: normal;
+}
+.hermes-kanban-stages > button { cursor: pointer; }
+.hermes-kanban-stages > button:hover { background: color-mix(in srgb, var(--kanban-stage) 30%, var(--color-background)); }
+.hermes-kanban-stages strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.hermes-kanban-column[data-stage] { border-color: color-mix(in srgb, var(--kanban-stage) 40%, var(--color-border)); }
+.hermes-kanban-column[data-stage] .hermes-kanban-column-header {
+  min-height: 68px;
+  padding: 12px 10px;
+  margin: -0.65rem -0.65rem 10px;
+  border-radius: 11px 11px 0 0;
+  background: color-mix(in srgb, var(--kanban-stage) 22%, var(--color-card));
+  font-size: 19px;
+}
+.hermes-kanban-column[data-stage] .hermes-kanban-column-label { margin: 0; min-width: 0; font: inherit; font-weight: 700; line-height: 1.3; letter-spacing: normal; }
+.hermes-kanban-column[data-stage] .hermes-kanban-column-count { min-width: 28px; padding: 3px 6px; color: var(--color-foreground); font-size: 15px; font-weight: 650; background: color-mix(in srgb, var(--kanban-stage) 28%, var(--color-background)); }
+.hermes-kanban-column[data-stage] .hermes-kanban-dot { width: 10px; height: 10px; flex-shrink: 0; background: var(--kanban-stage); }
+.hermes-kanban-column[data-stage] .hermes-kanban-column-add { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.hermes-kanban-task-status[data-stage] { min-height: 34px; border-color: color-mix(in srgb, var(--kanban-stage) 65%, var(--color-border)); background: color-mix(in srgb, var(--kanban-stage) 22%, var(--color-background)); font-size: 13px; font-weight: 650; }
+.hermes-kanban-card-row .hermes-kanban-task-status[data-stage] { width: auto; min-width: 110px; max-width: calc(100% - 24px); }
+.hermes-kanban-card[data-stage] > div { border-color: color-mix(in srgb, var(--kanban-stage) 45%, var(--color-border)); }
+@media (max-width: 800px) {
+  .hermes-kanban-stages { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hermes-kanban-stages > :is(button, span) { padding: 8px 6px; font-size: 12px; gap: 4px; }
+  .hermes-kanban-stages strong { font-size: 15px; }
+}

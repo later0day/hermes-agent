@@ -1,3 +1,5 @@
+@import url("./stages.css");
+
 /*
  * Hermes Kanban — dashboard plugin styles.
  *
@@ -7,6 +9,9 @@
 
 .hermes-kanban {
   width: 100%;
+  min-width: 0;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  gap: 0.85rem;
 }
 
 /* ---- Code/pre reset (theme-immune default) --------------------------- *
@@ -65,8 +70,11 @@
 .hermes-kanban-columns {
   display: flex;
   gap: 0.75rem;
-  align-items: start;
+  align-items: stretch;
   overflow-x: auto;
+  padding: 2px 2px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 }
 
 .hermes-kanban-columns--scrollable {
@@ -79,15 +87,16 @@
 }
 
 .hermes-kanban-column {
-  flex: 0 0 280px;
+  flex: 1 0 252px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: color-mix(in srgb, var(--color-card) 85%, transparent);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  padding: 0.5rem;
-  min-height: 200px;
-  max-height: calc(100vh - 220px);
+  border-radius: 12px;
+  padding: 0.65rem;
+  min-height: 320px;
+  max-height: calc(100dvh - 240px);
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
@@ -116,6 +125,11 @@
   color: var(--color-muted-foreground);
   font-size: 0.75rem;
   font-weight: 500;
+  background: color-mix(in srgb, var(--color-foreground) 6%, transparent);
+  border-radius: 6px;
+  min-width: 24px;
+  text-align: center;
+  padding: 2px 5px;
 }
 
 .hermes-kanban-column-add {
@@ -124,8 +138,8 @@
   border: 1px solid var(--color-border);
   color: var(--color-foreground);
   border-radius: var(--radius-sm, 0.25rem);
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   line-height: 1;
   font-size: 1rem;
   cursor: pointer;
@@ -135,8 +149,10 @@
 }
 
 .hermes-kanban-column-sub {
-  padding: 0 0.25rem 0.5rem;
-  font-size: 0.7rem;
+  padding: 0.25rem 0.25rem 0.65rem;
+  min-height: 3.5em;
+  line-height: 1.5;
+  font-size: 0.72rem;
   color: var(--color-muted-foreground);
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
   margin-bottom: 0.5rem;
@@ -153,12 +169,14 @@
 }
 
 .hermes-kanban-empty {
-  padding: 1.5rem 0.5rem;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1.65rem 0.5rem;
   text-align: center;
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   color: var(--color-muted-foreground);
-  border: 1px dashed color-mix(in srgb, var(--color-border) 70%, transparent);
-  border-radius: var(--radius-sm, 0.25rem);
 }
 
 /* ---- Status dots ----------------------------------------------------- */
@@ -1017,25 +1035,9 @@
 /* -------------------------------------------------------------------------
    Multi-project: board switcher + create-board dialog
    ------------------------------------------------------------------------- */
-.hermes-kanban-boardswitcher {
-  border: 1px solid var(--color-border, rgba(120, 120, 140, 0.25));
-  border-radius: 0.5rem;
-  padding: 0.6rem 0.85rem;
-  background: var(--color-card-subtle, rgba(255, 255, 255, 0.02));
-}
-.hermes-kanban-boardswitcher-inner {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-.hermes-kanban-boardswitcher-compact {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 0.25rem;
-  gap: 0.5rem;
-  align-items: center;
-}
+
+
+
 .hermes-kanban-docs-link {
   display: inline-flex;
   align-items: center;
@@ -1837,4 +1839,143 @@
     justify-content: center;
     transform: rotate(90deg);
   }
+}
+
+/* The board is a workspace: one action, four readable lanes, details on demand. */
+.hermes-kanban-workspace-header {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 24px;
+  align-items: center; padding: 8px 0 22px; border-bottom: 1px solid var(--color-border);
+}
+.hermes-kanban-workspace-title h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.025em; line-height: 1.3; }
+.hermes-kanban-workspace-title p { margin: 8px 0 0; font-size: 13px; color: var(--color-muted-foreground); }
+.hermes-kanban .hermes-kanban-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 40px; padding: 0 18px; border: 0; border-radius: 8px;
+  background: var(--color-primary, var(--color-foreground)); color: var(--color-primary-foreground, var(--color-background));
+  font: inherit; font-size: 14px; font-weight: 600; letter-spacing: normal; cursor: pointer;
+}
+.hermes-kanban .hermes-kanban-primary:hover { filter: brightness(0.92); }
+.hermes-kanban-board-context { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.hermes-kanban-board-context select { min-height: 34px; width: 200px; max-width: 100%; font: inherit; font-size: 13px; border-radius: 7px; }
+.hermes-kanban-management { align-self: start; min-width: 0; }
+.hermes-kanban-management summary { width: fit-content; margin-left: auto; padding: 6px 0 6px 12px; color: var(--color-muted-foreground); font-size: 13px; cursor: pointer; }
+.hermes-kanban-management[open] { grid-column: 1 / -1; }
+.hermes-kanban-management-panel { display: flex; flex-direction: column; gap: 16px; padding: 16px; margin-top: 8px; border: 1px solid var(--color-border); border-radius: 8px; }
+.hermes-kanban-management-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hermes-kanban-orchestration { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 13px; }
+.hermes-kanban-settings-link { padding: 4px; border: 0; background: transparent; font: inherit; color: var(--color-muted-foreground); cursor: pointer; }
+.hermes-kanban-controls { display: flex; flex-direction: column; gap: 12px; }
+.hermes-kanban-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; }
+.hermes-kanban-toolbar :is(button, input, select) { min-height: 36px; font: inherit; font-size: 13px; letter-spacing: normal; border-radius: 7px; }
+.hermes-kanban-toolbar > button { padding: 0 12px; border: 1px solid var(--color-border); background: transparent; color: var(--color-muted-foreground); cursor: pointer; }
+.hermes-kanban-toolbar > button:hover { color: var(--color-foreground); background: color-mix(in srgb, var(--color-foreground) 5%, transparent); }
+.hermes-kanban-view-tabs { display: flex; align-items: center; padding: 3px; border-radius: 8px; background: color-mix(in srgb, var(--color-foreground) 5%, transparent); }
+.hermes-kanban-view-tabs button { padding: 0 16px; border: 0; background: transparent; color: var(--color-muted-foreground); cursor: pointer; min-height: 30px; }
+.hermes-kanban-view-tabs button[aria-pressed="true"] { background: var(--color-card); color: var(--color-foreground); font-weight: 600; box-shadow: 0 1px 3px #0002; }
+.hermes-kanban-search { position: relative; flex: 1 1 220px; min-width: 180px; }
+.hermes-kanban-search > svg { position: absolute; left: 11px; top: 10px; color: var(--color-muted-foreground); pointer-events: none; }
+.hermes-kanban-search input { width: 100%; padding-left: 35px; }
+.hermes-kanban-filter-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.hermes-kanban-filter-panel { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; padding: 16px; border: 1px solid var(--color-border); border-radius: 8px; }
+.hermes-kanban-filter-panel label { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 34px; }
+.hermes-kanban-filter-panel label:has(select) { align-items: start; flex-direction: column; gap: 6px; }
+.hermes-kanban-filter-panel select { min-height: 34px; min-width: 150px; font: inherit; }
+.hermes-kanban-welcome { padding: 24px; background: color-mix(in srgb, var(--color-foreground) 4%, var(--color-background)); border-radius: 12px; }
+.hermes-kanban-welcome h2 { margin: 0 0 12px; font-size: 20px; font-weight: 600; line-height: 1.4; letter-spacing: -0.02em; }
+.hermes-kanban-welcome p { max-width: 60ch; margin: 0 0 24px; font-size: 14px; line-height: 1.8; color: var(--color-muted-foreground); }
+.hermes-kanban .hermes-kanban-card-title { font-size: 14px; line-height: 1.6; font-weight: 500; }
+.hermes-kanban .hermes-kanban-card-content { padding: 12px !important; gap: 8px; }
+.hermes-kanban-stage-nav { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12px; color: var(--color-muted-foreground); }
+.hermes-kanban-stage-nav button, .hermes-kanban-empty-action { display: inline-flex; align-items: center; gap: 5px; padding: 6px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-foreground); background: transparent; cursor: pointer; }
+.hermes-kanban :is(button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--color-ring); outline-offset: 3px; }
+.hermes-kanban button:disabled { opacity: 0.45; cursor: not-allowed; }
+.hermes-kanban-create-options { font-size: 13px; }
+.hermes-kanban-create-options > summary { padding: 10px 0; color: var(--color-muted-foreground); cursor: pointer; }
+.hermes-kanban-create-options > div { padding-top: 8px; }
+.hermes-kanban-create-fields { display: flex; flex-direction: column; gap: 18px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.hermes-kanban-create-dialog textarea { padding: 12px; font-size: 15px; line-height: 1.6; }
+@media (max-width: 600px) {
+  .hermes-kanban-workspace-header { gap: 16px 12px; padding: 4px 0 18px; }
+  .hermes-kanban-workspace-title { grid-column: 1 / -1; }
+  .hermes-kanban-workspace-title h1 { font-size: 23px; }
+  .hermes-kanban-workspace-header > .hermes-kanban-primary { grid-column: 2; grid-row: 2; padding: 0 12px; min-height: 36px; font-size: 13px; }
+  .hermes-kanban-board-context { grid-row: 2; }
+  .hermes-kanban-board-context select { width: 100%; min-width: 0; }
+  .hermes-kanban-management { grid-column: 1 / -1; }
+  .hermes-kanban-management summary { margin-left: 0; padding-left: 0; }
+  .hermes-kanban-search { order: 2; flex-basis: 100%; margin-left: 0; }
+  .hermes-kanban-view-tabs { margin-right: auto; }
+  .hermes-kanban-view-tabs button { padding: 0 10px; }
+  .hermes-kanban-toolbar { gap: 8px; }
+  .hermes-kanban-toolbar > button { padding: 0 9px; }
+  .hermes-kanban-welcome { padding: 20px; }
+  .hermes-kanban-welcome h2 { font-size: 18px; }
+  .hermes-kanban-welcome p { font-size: 13px; }
+  .hermes-kanban-filter-panel { align-items: start; flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) { .hermes-kanban-column, .hermes-kanban-card { transition: none; } }
+
+.hermes-kanban-no-results { padding: 64px 24px; text-align: center; color: var(--color-muted-foreground); font-size: 14px; }
+.hermes-kanban .hermes-kanban-primary { overflow: hidden; }
+
+.hermes-kanban-card > div { border-radius: 8px; background: var(--color-background); }
+
+.hermes-kanban-orchestration { padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 8px; }
+.hermes-kanban-automation-hint { flex: 1 1 300px; margin: 0; font-size: 13px; line-height: 1.6; color: var(--color-muted-foreground); }
+.hermes-kanban-live { font-size: 12px; color: var(--color-muted-foreground); min-height: 18px; }
+.hermes-kanban-error { display: flex; align-items: center; gap: 12px; padding: 10px; color: var(--color-destructive); }
+.hermes-kanban-task-status { min-height: 32px; width: 100%; max-width: 180px; font: inherit; font-size: 12px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-background); color: var(--color-foreground); cursor: pointer; }
+.hermes-kanban-task-signals { min-width: 0; color: var(--color-muted-foreground); font-size: 12px; line-height: 1.6; }
+.hermes-kanban-task-signals p { margin: 2px 0; overflow-wrap: anywhere; }
+.hermes-kanban-task-signals .hermes-kanban-task-error, .hermes-kanban-task-signals .hermes-kanban-task-diagnostic { color: var(--color-foreground); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.hermes-kanban-list-order { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--color-muted-foreground); }
+.hermes-kanban-list-order select { min-height: 32px; font: inherit; }
+.hermes-kanban-task-list { width: 100%; border-collapse: collapse; table-layout: fixed; color: var(--color-foreground); }
+.hermes-kanban-task-list caption { text-align: left; font-size: 12px; color: var(--color-muted-foreground); padding: 0 0 12px; }
+.hermes-kanban-task-list th { text-align: left; font-size: 12px; font-weight: 500; color: var(--color-muted-foreground); padding: 12px 10px; border-bottom: 1px solid var(--color-border); }
+.hermes-kanban-task-list td { vertical-align: top; padding: 14px 10px; border-bottom: 1px solid var(--color-border); font-size: 13px; overflow-wrap: anywhere; }
+.hermes-kanban-task-list th:first-child { width: 38px; }
+.hermes-kanban-task-list th:nth-child(2) { width: 48%; }
+.hermes-kanban-task-list th:nth-child(3) { width: 80px; }
+.hermes-kanban-task-list th:nth-child(4) { width: 20%; }
+.hermes-kanban-list-open { display: block; width: 100%; padding: 4px 0; text-align: left; font: inherit; font-size: 14px; font-weight: 500; line-height: 1.6; color: var(--color-foreground); background: transparent; border: 0; cursor: pointer; }
+.hermes-kanban-list-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hermes-kanban-task-row--selected { background: color-mix(in srgb, var(--color-ring) 8%, transparent); }
+@media (max-width: 600px) {
+  .hermes-kanban-column { flex: 0 0 min(280px, 82vw); max-height: 65dvh; }
+  .hermes-kanban-toolbar > select { flex: 1 1 130px; min-width: 0; }
+  .hermes-kanban-automation-hint { flex-basis: 100%; }
+  .hermes-kanban-task-list, .hermes-kanban-task-list tbody { display: block; }
+  .hermes-kanban-task-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hermes-kanban-task-list tr { display: grid; grid-template-columns: 24px minmax(0, 1fr) 100px; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }
+  .hermes-kanban-task-list td { padding: 0; border: 0; min-width: 0; }
+  .hermes-kanban-list-check { grid-column: 1; grid-row: 1; padding-top: 5px !important; }
+  .hermes-kanban-list-title { grid-column: 2 / -1; grid-row: 1; }
+  .hermes-kanban-list-priority { grid-column: 3; grid-row: 2; }
+  .hermes-kanban-list-agent { grid-column: 2; grid-row: 2; }
+  .hermes-kanban-list-status { grid-column: 2 / -1; }
+  .hermes-kanban-task-list td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; font-size: 11px; color: var(--color-muted-foreground); }
+}
+
+.hermes-kanban-card-title { width: 100%; text-align: left; padding: 0; border: 0; background: transparent; font-family: inherit; letter-spacing: normal; cursor: pointer; }
+
+.hermes-kanban-toolbar > select, .hermes-kanban-board-context > select, .hermes-kanban-list-order select { background: var(--color-background); color: var(--color-foreground); border: 1px solid var(--color-border); padding: 4px 10px; }
+
+.hermes-kanban-workspace-header { gap: 12px 24px; padding-bottom: 14px; }
+.hermes-kanban-board-context { gap: 8px; }
+.hermes-kanban-board-context > select { flex: 0 1 200px; min-width: 0; }
+.hermes-kanban-board-context > .hermes-kanban-live { font-size: 11px; min-width: 0; }
+.hermes-kanban-task-signals > p:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+@media (max-width: 600px) {
+  .hermes-kanban-workspace-title { grid-column: 1; grid-row: 1; }
+  .hermes-kanban-workspace-title p { display: none; }
+  .hermes-kanban-workspace-header > .hermes-kanban-primary { grid-column: 2; grid-row: 1; }
+  .hermes-kanban-management { grid-column: 2; grid-row: 2; }
+  .hermes-kanban-management[open] { grid-column: 1 / -1; grid-row: auto; }
+  .hermes-kanban-management summary { margin-left: auto; }
+}
+
+@media (max-width: 600px) {
+  .hermes-kanban-orchestration > .hermes-kanban-automation-hint { order: 1; }
+  .hermes-kanban-orchestration > .hermes-kanban-settings-link { margin-left: auto; }
 }

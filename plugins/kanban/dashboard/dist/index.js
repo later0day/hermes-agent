@@ -47,6 +47,39 @@
   // alongside each call site (passed as the third arg of tx()).
   const useI18n = SDK.useI18n || function () { return { t: { kanban: null }, locale: "en" }; };
 
+  const BOARD_COPY = {
+    en: { addTask: "New task", addHere: "Add a task", empty: "No tasks yet", filtered: "No matching tasks", clear: "Clear filters", tasks: "tasks", orchestration: "Orchestration", settings: "Orchestration settings", auto: "Auto", manual: "Manual", modeHelp: "Switch between automatic and manual task decomposition", scroll: "Scroll to explore all stages", previous: "Previous stages", next: "Next stages", columns: "Task stages", group: "Group by agent", profiles: "All agents", search: "Search tasks…" },
+    zh: { addTask: "新建任务", addHere: "添加任务", empty: "暂无任务", filtered: "没有匹配的任务", clear: "清除筛选", tasks: "个任务", orchestration: "任务编排", settings: "编排设置", auto: "自动", manual: "手动", modeHelp: "切换自动或手动拆解任务", scroll: "横向滚动查看所有阶段", previous: "前面的阶段", next: "后面的阶段", columns: "任务阶段", group: "按 Agent 分组", profiles: "全部 Agent", search: "搜索任务…" },
+  };
+
+  Object.assign(BOARD_COPY.en, {
+    title: "Requirements board", subtitle: "Capture a need. Follow it through to delivery.", manage: "Board settings", filters: "Filters", first: "Add your first requirement", welcome: "This board has no tasks yet.", welcomeHint: "Add a requirement, follow its state on the board, or compare priority and agents in the list.", noMatches: "No requirements match your filters.", advanced: "Assignee, priority, skills and dependencies", refreshBusy: "Refreshing…", dispatch: "Run dispatcher", addTask: "Add requirement",
+  });
+  Object.assign(BOARD_COPY.zh, {
+    title: "需求看板", subtitle: "跟进 Agent 执行，查看等待原因与交付记录。", manage: "看板设置", filters: "筛选", first: "录入第一条需求", welcome: "当前看板还没有任务", welcomeHint: "录入需求后，可在看板跟进状态，在列表比较优先级与执行 Agent。", noMatches: "没有符合当前筛选条件的需求。", advanced: "负责人、优先级、技能与任务关联", refreshBusy: "刷新中…", dispatch: "立即调度", addTask: "录入需求",
+  });
+  Object.assign(BOARD_COPY.en, { boardView: "Board", listView: "List", allStatuses: "All statuses", agent: "Agent", status: "Status", priority: "Priority", task: "Task", moreFilters: "View options", order: "List order", byStage: "Workflow order", byPriority: "Priority: high to low", autoHint: "New requirements enter Triage and are eligible for automatic decomposition.", manualHint: "New requirements stay in Triage until you start decomposition manually.", unknownMode: "Automation mode is unavailable. Check orchestration settings before relying on automatic processing.", connected: "Live updates connected", connecting: "Connecting live updates…", reconnecting: "Live updates disconnected. Reconnecting; you can refresh manually.", offline: "Live updates unavailable. Reload the page to reconnect.", move: "Change status", connectedShort: "Live", retry: "Retry", modeFailed: "Mode unavailable" });
+  Object.assign(BOARD_COPY.zh, { boardView: "看板", listView: "列表", allStatuses: "全部状态", agent: "执行 Agent", status: "状态", priority: "优先级", task: "任务", moreFilters: "视图选项", order: "列表排序", byStage: "按工作流阶段", byPriority: "优先级从高到低", autoHint: "新需求进入待分类，调度器可自动拆解并推进后续任务。", manualHint: "新需求停留在待分类，需要手动发起拆解。", unknownMode: "暂时无法读取编排模式，请查看编排设置，勿依赖自动处理。", connected: "实时更新已连接", connecting: "正在连接实时更新…", reconnecting: "实时连接已断开，正在重连；可手动刷新数据。", offline: "实时更新不可用，请重新加载页面。", move: "更改状态", connectedShort: "实时已连接", retry: "重试", modeFailed: "模式读取失败" });
+
+  function AutomationHint(props) {
+    const { locale } = useI18n();
+    return h("p", { className: "hermes-kanban-automation-hint" }, boardCopy(locale, props.settings ? (props.settings.auto_decompose ? "autoHint" : "manualHint") : "unknownMode"));
+  }
+
+  function boardCopy(locale, key) {
+    return BOARD_COPY[String(locale).startsWith("zh") ? "zh" : "en"][key];
+  }
+
+  function BoardIcon(props) {
+    const paths = {
+      board: "M4 4h16v16H4zM10 4v16M16 4v16", check: "m5 12 4 4L19 6",
+      plus: "M12 5v14M5 12h14", search: "m21 21-4.5-4.5M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+      left: "m14 6-6 6 6 6", right: "m10 6 6 6-6 6",
+    };
+    return h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+      h("path", { d: paths[props.name] }));
+  }
+
   // Resolve a translation by dotted path under the kanban namespace
   // (e.g. "columnLabels.triage"); fall back to the English string passed in.
   function tx(t, path, fallback, vars) {
@@ -87,7 +120,7 @@
   }
 
   // Board column display order; any backend status not listed here renders after these.
-  const COLUMN_ORDER = ["triage", "todo", "ready", "running", "blocked", "review", "done"];
+  const COLUMN_ORDER = ["triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done"];
   // English fallback dictionaries — used when the i18n catalog is missing
   // a key, and as defaults for the get*() helpers below so callers running
   // outside any React component (where there's no `t`) still get sane text.
@@ -143,7 +176,8 @@
     blocked: "confirmBlocked",
   };
 
-  function getColumnLabel(t, status) {
+  function getColumnLabel(t, status, locale) {
+    if (String(locale).startsWith("zh") && status === "review") return "待审核";
     return tx(t, "columnLabels." + status, FALLBACK_COLUMN_LABEL[status] || status);
   }
   function getColumnHelp(t, status) {
@@ -466,7 +500,7 @@
   // standard `drop` event and our `hermes-kanban:drop` event.
   // -------------------------------------------------------------------------
 
-  function attachTouchDrag(el, taskId) {
+  function attachTouchDrag(el, taskId, onStart, onEnd) {
     if (!el) return;
     // A finger drifts a few px on every real tap; without a movement threshold ANY touch
     // pointerdown armed a drag and called preventDefault(), which suppresses the synthesized
@@ -475,7 +509,7 @@
     // through to the native click, same as it already does for a mouse.
     const DRAG_THRESHOLD_PX = 8;
     function onDown(e) {
-      if (e.pointerType !== "touch") return;
+      if (e.pointerType !== "touch" || e.target.closest("button,input,select,textarea,a,label,[role=checkbox]")) return;
       const startX = e.clientX;
       const startY = e.clientY;
       let proxy = null;
@@ -484,6 +518,7 @@
 
       function startDrag() {
         dragging = true;
+        if (onStart) onStart(taskId);
         proxy = el.cloneNode(true);
         proxy.classList.add("hermes-kanban-touch-proxy");
         document.body.appendChild(proxy);
@@ -542,6 +577,7 @@
           }
         }
         proxy.remove();
+        if (onEnd) onEnd();
       }
       document.addEventListener("pointermove", move);
       document.addEventListener("pointerup", up);
@@ -623,20 +659,33 @@
   // -------------------------------------------------------------------------
 
   function KanbanPage() {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const kanbanDialogs = useKanbanDialogs(t);
     const [board, setBoard] = useState(() => readSelectedBoard() || null);
     const [boardList, setBoardList] = useState([]);      // [{slug, name, counts, ...}]
     const [showNewBoard, setShowNewBoard] = useState(false);
+    const [createStatus, setCreateStatus] = useState(null);
+    const [boardView, setBoardView] = useState(function () {
+      try { return window.localStorage.getItem("hermes.kanban.view") === "list" ? "list" : "board"; }
+      catch (_error) { return "board"; }
+    });
+    useEffect(function () {
+      try { window.localStorage.setItem("hermes.kanban.view", boardView); }
+      catch (_error) { /* The view still works when browser storage is unavailable. */ }
+    }, [boardView]);
+    const createTrigger = useRef(null);
+    const openCreate = useCallback(function (status) { createTrigger.current = document.activeElement; setCreateStatus(status); }, []);
+    const closeCreate = useCallback(function () {
+      setCreateStatus(null);
+      requestAnimationFrame(function () { if (createTrigger.current && createTrigger.current.isConnected) createTrigger.current.focus(); });
+    }, []);
     const [showBoardSettings, setShowBoardSettings] = useState(false);
+    const [automation, setAutomation] = useState(null);
+    const [connection, setConnection] = useState("connecting");
+    const [statusFilter, setStatusFilter] = useState("");
+    const [listOrder, setListOrder] = useState("stage");
 
     const [kanbanBoard, setKanbanBoard] = useState(null);  // the grid data
-    // Alias so the rest of the function can keep using `board` semantically
-    // for the grid data (card columns + tenants + assignees) without
-    // colliding with the selected-board slug above. History: the old
-    // component had `const [board, setBoard]` for the grid data. We
-    // renamed the grid data to `kanbanBoard` so the more useful name
-    // (`board`) belongs to the selected slug.
     const boardData = kanbanBoard;
     const setBoardData = setKanbanBoard;
     const [config, setConfig] = useState(null);
@@ -697,7 +746,7 @@
           setError(null);
         })
         .catch(function (err) {
-          setError(String(err && err.message ? err.message : err));
+          setError(parseApiErrorMessage(err));
         })
         .finally(function () { setLoading(false); });
     }, [tenantFilter, includeArchived, board]);
@@ -767,9 +816,9 @@
         SDK.buildWsUrl(`${API}/events`, wsParams).then(function (url) {
           if (wsClosedRef.current) return;
           let ws;
-          try { ws = new WebSocket(url); } catch (_e) { return; }
+          try { ws = new WebSocket(url); } catch (_e) { setConnection("offline"); return; }
           wsRef.current = ws;
-          ws.onopen = function () { wsBackoffRef.current = 1000; };
+          ws.onopen = function () { if (wsRef.current !== ws || wsClosedRef.current) return; wsBackoffRef.current = 1000; setConnection("connected"); };
           ws.onmessage = function (ev) {
             try {
               const msg = JSON.parse(ev.data);
@@ -788,17 +837,20 @@
             } catch (_e) { /* ignore */ }
           };
           ws.onclose = function (ev) {
-            if (wsClosedRef.current) return;
+            if (wsClosedRef.current || wsRef.current !== ws) return;
             if (ev && ev.code === 1008) {
+              setConnection("offline");
               setError(tx(t, "wsAuthFailed",
                 "WebSocket auth failed — reload the page to refresh the session token."));
               return;
             }
+            setConnection("reconnecting");
             const delay = Math.min(wsBackoffRef.current, 30000);
             wsBackoffRef.current = Math.min(wsBackoffRef.current * 2, 30000);
             setTimeout(openWs, delay);
           };
         }).catch(function () {
+          setConnection("reconnecting");
           // Ticket mint / URL build failed (e.g. session expired). Back off
           // and retry; a hard auth failure surfaces via the 1008 close path.
           if (wsClosedRef.current) return;
@@ -821,6 +873,7 @@
       const filterTask = function (t) {
         if (tenantFilter && t.tenant !== tenantFilter) return false;
         if (assigneeFilter && t.assignee !== assigneeFilter) return false;
+        if (statusFilter && t.status !== statusFilter) return false;
         if (q) {
           const hay = `${t.id} ${t.title || ""} ${t.body || ""} ${t.result || ""} ${t.latest_summary || ""} ${t.assignee || ""} ${t.tenant || ""}`.toLowerCase();
           if (hay.indexOf(q) === -1) return false;
@@ -832,7 +885,7 @@
           return Object.assign({}, col, { tasks: col.tasks.filter(filterTask) });
         }),
       });
-    }, [boardData, tenantFilter, assigneeFilter, search]);
+    }, [boardData, tenantFilter, assigneeFilter, statusFilter, search]);
 
     // --- actions ------------------------------------------------------------
     // Performs the actual move (optimistic UI + PATCH) once any required
@@ -1166,6 +1219,7 @@
       // event cursor so the WS reopens aligned to the new board's
       // latest_event_id on the next loadBoard.
       setBoardData(null);
+      setCreateStatus(null);
       cursorRef.current = 0;
       setLoading(true);
       setBoard(nextSlug);
@@ -1174,6 +1228,7 @@
       setSearch("");
       setTenantFilter("");
       setAssigneeFilter("");
+      setStatusFilter("");
       setIncludeArchived(false);
       clearSelected();
     }, [board, clearSelected]);
@@ -1265,11 +1320,12 @@
     if (error && !boardData) {
       return h(Card, null,
         h(CardContent, { className: "p-6" },
-          h("div", { className: "text-sm text-destructive" },
+          h("div", { role: "alert", className: "text-sm text-destructive" },
             tx(t, "loadFailed", "Failed to load Kanban board: "), error),
           h("div", { className: "text-xs text-muted-foreground mt-2" },
             tx(t, "loadFailedHint",
               "The backend auto-creates kanban.db on first read. If this persists, check the dashboard logs.")),
+          h(Button, { onClick: loadBoard }, boardCopy(locale, "retry")),
         ),
       );
     }
@@ -1280,7 +1336,9 @@
     return h(ErrorBoundary, null,
       h("div", { className: "hermes-kanban flex flex-col gap-4" },
         h(BoardSwitcher, {
+          onCreateTask: function () { openCreate("triage"); },
           board: board,
+          connection: connection,
           boardList: boardList,
           onSwitch: switchBoard,
           onNewClick: function () { setShowNewBoard(true); },
@@ -1306,28 +1364,29 @@
             return updateBoard(board, payload).then(function () { setShowBoardSettings(false); });
           },
         }) : null,
-        h(OrchestrationPanel, null),
+
+        h(OrchestrationPanel, { onModeChange: setAutomation }),
         h(AttentionStrip, {
           boardData,
           onOpen: setSelectedTaskId,
         }),
-        h(RecentHistoryStrip, {
-          boardData,
-          onOpen: setSelectedTaskId,
-        }),
+
         h(SwarmGraphStrip, {
           boardData,
           onOpen: setSelectedTaskId,
         }),
         h(BoardToolbar, {
           board: boardData,
+          boardView: boardView, setBoardView: setBoardView,
+          statusFilter: statusFilter, setStatusFilter: setStatusFilter,
+          listOrder: listOrder, setListOrder: setListOrder,
           tenantFilter, setTenantFilter,
           assigneeFilter, setAssigneeFilter,
           includeArchived, setIncludeArchived,
           laneByProfile, setLaneByProfile,
           search, setSearch,
           onNudgeDispatch: function () {
-            SDK.fetchJSON(withBoard(`${API}/dispatch?max=8`, board), { method: "POST" })
+            return SDK.fetchJSON(withBoard(`${API}/dispatch?max=8`, board), { method: "POST" })
               .then(loadBoard)
               .catch(function (e) { setError(String(e.message || e)); });
           },
@@ -1341,14 +1400,35 @@
          onSelectAllVisible: selectAllVisible,
          onDelete: deleteSelected,
        }) : null,
-        error ? h("div", { className: "text-xs text-destructive px-2" }, error) : null,
+        error ? h("div", { role: "alert", className: "hermes-kanban-error" }, error, h(Button, { size: "sm", onClick: loadBoard }, boardCopy(locale, "retry"))) : null,
         h(KanbanDialogs, {
           dialogProps: kanbanDialogs.dialogProps,
           dialogState: kanbanDialogs.dialogState,
         }),
+        boardData.columns.every(function (col) { return col.tasks.length === 0; }) && !(search || tenantFilter || assigneeFilter || statusFilter || includeArchived)
+          ? h("section", { className: "hermes-kanban-welcome" },
+              h("div", null,
+                h("h2", null, boardCopy(locale, "welcome")),
+                h("p", null, boardCopy(locale, "welcomeHint")),
+                h(Button, { className: "hermes-kanban-primary", onClick: function () { openCreate("triage"); } },
+                  h(BoardIcon, { name: "plus" }), boardCopy(locale, "first"))),
+            ) : null,
+        createStatus ? h(InlineCreate, {
+          columnName: createStatus,
+          automation: automation,
+          allTasks: boardData.columns.flatMap(function (col) { return col.tasks; }),
+          defaultWorkspaceKind: (boardList.find(function (b) { return b.slug === board; }) || {}).default_workspace_kind || "scratch",
+          defaultWorkspacePath: (boardList.find(function (b) { return b.slug === board; }) || {}).default_workdir || "",
+          onSubmit: function (body) { return createTask(body).then(closeCreate); },
+          onCancel: closeCreate,
+        }) : null,
         h(BoardColumns, {
+          statusFilter: statusFilter,
+          listOrder: listOrder,
+          view: boardView,
+          onCreateColumn: openCreate,
+          hasFilters: !!(search || tenantFilter || assigneeFilter || statusFilter || includeArchived),
           board: filteredBoard,
-          boardMeta: boardList.find(function (item) { return item.slug === board; }) || null,
           laneByProfile,
           selectedIds,
           failedIds,
@@ -1363,9 +1443,8 @@
           onDelete: deleteTask,
           onDeleteSelected: deleteSelected,
           onOpen: setSelectedTaskId,
-          onCreate: createTask,
-          allTasks: boardData.columns.reduce(function (acc, c) { return acc.concat(c.tasks); }, []),
         }),
+        h(RecentHistoryStrip, { boardData: boardData, onOpen: setSelectedTaskId }),
         selectedTaskId ? h(TaskDrawer, {
           taskId: selectedTaskId,
           boardSlug: board,
@@ -1407,7 +1486,7 @@
   }
 
   function RecentHistoryStrip(props) {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const [expanded, setExpanded] = useState(false);
     const historyTasks = useMemo(
       function () { return collectHistoryTasks(props.boardData); },
@@ -1419,7 +1498,7 @@
       h("div", { className: "hermes-kanban-history-bar" },
         h("span", { className: "hermes-kanban-history-icon" }, "↺"),
         h("span", { className: "hermes-kanban-history-text" },
-          `${tx(t, "recentHistory", "Recent history")} (${historyTasks.length})`),
+          `${(String(locale).startsWith("zh") ? "近期历史" : tx(t, "recentHistory", "Recent history"))} (${historyTasks.length})`),
         historyTasks.length > 5
           ? h("button", {
               className: "hermes-kanban-history-toggle",
@@ -1965,9 +2044,6 @@
   // Board switcher (multi-project)
   // -------------------------------------------------------------------------
 
-  // Small `?` affordance next to the board controls. Opens the kanban docs
-  // page in a new tab so users can look up what any of the widgets mean
-  // without losing the current board view.
   function DocsLink() {
     return h("a", {
       href: DOCS_URL,
@@ -1979,17 +2055,14 @@
     }, "?");
   }
 
-  // ---------------------------------------------------------------------
-  // OrchestrationPanel — collapsible settings panel for the kanban
-  // orchestrator (orchestrator profile picker, default assignee picker,
-  // auto-decompose toggle, plus per-profile description editing with
-  // auto-generate). Backed by /orchestration + /profiles endpoints.
-  // ---------------------------------------------------------------------
-
-  function OrchestrationPanel() {
+  // Orchestration settings use the plugin's /orchestration and /profiles endpoints.
+  function OrchestrationPanel(props) {
+    const { locale } = useI18n();
     const [expanded, setExpanded] = useState(false);
     const [settings, setSettings] = useState(null);
     const [profiles, setProfiles] = useState([]);
+    const [saving, setSaving] = useState(false);
+    useEffect(function () { props.onModeChange(settings); }, [settings, props.onModeChange]);
     const [busy, setBusy] = useState({});
     const [msg, setMsg] = useState(null);
 
@@ -2002,7 +2075,7 @@
         setProfiles((results[1] && results[1].profiles) || []);
         setMsg(null);
       }).catch(function (err) {
-        setMsg({ ok: false, text: "Failed to load: " + (err.message || String(err)) });
+        setMsg({ ok: false, text: (String(locale).startsWith("zh") ? "无法读取编排设置：" : "Failed to load: ") + parseApiErrorMessage(err) });
       });
     }, []);
 
@@ -2013,7 +2086,7 @@
     }, [settings, loadAll]);
 
     const saveSettings = function (patch) {
-      setMsg(null);
+      setMsg(null); setSaving(true);
       return SDK.fetchJSON(`${API}/orchestration`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -2023,8 +2096,8 @@
         setMsg({ ok: true, text: "Settings saved." });
         return res;
       }).catch(function (err) {
-        setMsg({ ok: false, text: "Save failed: " + (err.message || String(err)) });
-      });
+        setMsg({ ok: false, text: (String(locale).startsWith("zh") ? "保存失败：" : "Save failed: ") + parseApiErrorMessage(err) });
+      }).finally(function () { setSaving(false); });
     };
 
     const saveProfileDescription = function (name, description) {
@@ -2037,7 +2110,7 @@
         loadAll();
         setMsg({ ok: true, text: `Description saved for ${name}.` });
       }).catch(function (err) {
-        setMsg({ ok: false, text: "Save failed: " + (err.message || String(err)) });
+        setMsg({ ok: false, text: (String(locale).startsWith("zh") ? "保存失败：" : "Save failed: ") + parseApiErrorMessage(err) });
       }).then(function () {
         setBusy(function (b) {
           const next = Object.assign({}, b); delete next[name]; return next;
@@ -2070,47 +2143,40 @@
       });
     };
 
-    const headerLabel = expanded
-      ? "▾ Orchestration settings"
-      : "▸ Orchestration settings";
+    const headerLabel = boardCopy(locale, "settings");
 
-    // Mode pill — always visible (collapsed or expanded). One click flips
-    // between Auto and Manual. Auto = dispatcher decomposes new triage tasks
-    // every tick. Manual = pre-PR behavior, the user clicks ⚗ Decompose on
-    // each triage card (or runs `hermes kanban decompose <id>`) and tasks
-    // stay in triage until then.
+    // Decomposition mode is available without expanding the settings.
     const autoOn = !!(settings && settings.auto_decompose);
-    const modePillTitle = settings === null
-      ? "Loading mode…"
-      : (autoOn
-          ? "Orchestration: Auto — the dispatcher decomposes new triage tasks automatically every tick. Click to switch to Manual (pre-PR behavior)."
-          : "Orchestration: Manual — triage tasks stay in triage until you click ⚗ Decompose on each card. Click to switch to Auto.");
     const modePill = h("button", {
       type: "button",
       onClick: function () {
         if (settings === null) return;  // not loaded yet
         saveSettings({ auto_decompose: !autoOn });
       },
-      disabled: settings === null,
-      title: modePillTitle,
+      disabled: settings === null || saving,
+      title: boardCopy(locale, "modeHelp"),
+      "aria-pressed": settings === null ? undefined : autoOn,
       className: "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 "
                  + "text-xs font-medium "
                  + (autoOn
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                     : "border-muted-foreground/30 bg-muted/30 text-muted-foreground"),
     },
-      "Orchestration: ",
+      boardCopy(locale, "orchestration") + ": ",
       h("span", { className: "ml-1 font-semibold" },
-        settings === null ? "…" : (autoOn ? "Auto" : "Manual"))
+        settings === null ? (msg && !msg.ok ? boardCopy(locale, "modeFailed") : "…") : boardCopy(locale, autoOn ? "auto" : "manual"))
     );
 
     if (!expanded) {
-      return h("div", { className: "flex items-center gap-3 text-xs" },
+      return h("div", { className: "hermes-kanban-orchestration" },
         modePill,
+        h(AutomationHint, { settings: settings }),
+        msg && !msg.ok ? h("span", { role: "alert", className: "text-destructive" }, msg.text, h("button", { type: "button", onClick: loadAll }, String(locale).startsWith("zh") ? "重试" : "Retry")) : null,
         h("button", {
           type: "button",
           onClick: function () { setExpanded(true); },
-          className: "underline text-muted-foreground hover:text-foreground",
+          className: "hermes-kanban-settings-link",
+          "aria-expanded": false,
           title: "Configure the kanban orchestrator (profile picker, default assignee, auto-decompose, profile descriptions)",
         }, headerLabel),
       );
@@ -2285,108 +2351,35 @@
   }
 
   function BoardSwitcher(props) {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const list = props.boardList || [];
-    const current = list.find(function (b) { return b.slug === props.board; });
-    const currentName = current && current.name ? current.name : props.board;
-    const currentTotal = current ? current.total : 0;
-    const hasMultipleBoards = list.length > 1;
-
-    // Hide entirely when only the default board exists AND it's empty —
-    // single-project users never see boards UI unless they ask for it.
-    // We show the [+ New board] affordance as soon as any board has a
-    // task (so the user can discover multi-project before they need it)
-    // OR when any non-default board exists.
-    const totalAcrossAllBoards = list.reduce(function (n, b) { return n + (b.total || 0); }, 0);
-    const shouldShow = hasMultipleBoards || totalAcrossAllBoards > 0;
-    if (!shouldShow) {
-      return h("div", {
-        className: "hermes-kanban-boardswitcher-compact",
-        title: tx(t, "boardSwitcherHint", "Boards let you separate unrelated streams of work"),
-      },
-        h(Button, {
-          onClick: props.onNewClick,
-          size: "sm",
-          className: "h-7 text-xs",
-        }, tx(t, "newBoard", "+ New board")),
-        h(Button, {
-          onClick: props.onSettingsClick,
-          size: "sm",
-          className: "h-7 text-xs",
-          title: tx(t, "boardSettingsTitle",
-            "Board settings — name, description, and the default project directory new tasks inherit"),
-        }, tx(t, "boardSettings", "Settings")),
-        h(BoardProjectBadge, { board: current, onUnbind: props.onUnbindProject }),
-        h(DocsLink, null),
-      );
+    const current = list.find(function (item) { return item.slug === props.board; });
+    function archiveBoard() {
+      const description = tx(t, "archiveBoardConfirm", "Archive board '{name}'?", { name: current && current.name || props.board });
+      if (props.requestDialog) {
+        props.requestDialog({ kind: "confirm", title: tx(t, "archiveBoardTitle", "Archive this board"), description: description, confirmLabel: tx(t, "archive", "Archive"), destructive: true })
+          .then(function (result) { if (result.confirmed) props.onDeleteBoard(props.board); });
+      } else if (window.confirm(description)) props.onDeleteBoard(props.board);
     }
-
-    return h("div", { className: "hermes-kanban-boardswitcher" },
-      h("div", { className: "hermes-kanban-boardswitcher-inner" },
-        h("div", { className: "flex flex-col gap-0.5" },
-          h("div", { className: "text-[11px] tracking-wider text-muted-foreground" },
-            tx(t, "board", "Board")),
-          h("div", { className: "flex items-center gap-2" },
-            h(Select, Object.assign({
-              value: props.board,
-              className: "h-8 min-w-[220px]",
-              "aria-label": "Switch kanban board",
-              title: "Boards are independent work streams. Each board has its own tasks, tenants, and assignees.",
-            }, selectChangeHandler(function (v) { if (v) props.onSwitch(v); })),
-              list.map(function (b) {
-                const label = b.total > 0
-                  ? `${b.name || b.slug} · ${b.total}`
-                  : (b.name || b.slug);
-                return h(SelectOption, { key: b.slug, value: b.slug }, label);
-              }),
-            ),
-            h("span", { className: "text-xs text-muted-foreground" },
-              `${currentTotal || 0} task${currentTotal === 1 ? "" : "s"}`),
-            h(BoardProjectBadge, { board: current, onUnbind: props.onUnbindProject }),
-          ),
-        ),
-        h("div", { className: "flex-1" }),
-        h(DocsLink, null),
-        h(Button, {
-          onClick: props.onSettingsClick,
-          size: "sm",
-          className: "h-8",
-          title: tx(t, "boardSettingsTitle",
-            "Board settings — name, description, and the default project directory new tasks inherit"),
-        }, tx(t, "boardSettings", "Settings")),
-        h(Button, {
-          onClick: props.onNewClick,
-          size: "sm",
-          className: "h-8",
-          title: "Create a new board. Useful when you want an unrelated work stream (different project, different team, isolated scratch area).",
-        }, tx(t, "newBoard", "+ New board")),
-        props.board !== "default"
-          ? h(Button, {
-            onClick: function () {
-              const msg = tx(t, "archiveBoardConfirm",
-                "Archive board '{name}'? It will be moved to boards/_archived/ so you can recover it later. Tasks on this board will no longer appear anywhere in the UI.",
-                { name: currentName });
-              // Prefer the in-app dialog flow if the host wired one.
-              if (props.requestDialog) {
-                props.requestDialog({
-                  kind: "confirm",
-                  title: tx(t, "archiveBoardTitle", "Archive this board"),
-                  description: msg,
-                  confirmLabel: tx(t, "archive", "Archive"),
-                  destructive: true,
-                }).then(function (r) {
-                  if (r.confirmed) props.onDeleteBoard(props.board);
-                }).catch(function () { /* cancelled */ });
-              } else if (window.confirm(msg)) {
-                props.onDeleteBoard(props.board);
-              }
-            },
-            size: "sm",
-            className: "h-8",
-            title: tx(t, "archiveBoardTitle", "Archive this board"),
-          }, tx(t, "archive", "Archive"))
-          : null,
-      ),
+    return h("header", { className: "hermes-kanban-workspace-header" },
+      h("div", { className: "hermes-kanban-workspace-title" },
+        h("h1", null, boardCopy(locale, "title")),
+        h("p", null, boardCopy(locale, "subtitle"))),
+      h(Button, { className: "hermes-kanban-primary", onClick: props.onCreateTask }, h(BoardIcon, { name: "plus" }), boardCopy(locale, "addTask")),
+      h("div", { className: "hermes-kanban-board-context" },
+        h("select", { value: props.board, "aria-label": tx(t, "board", "Board"), onChange: function (e) { props.onSwitch(e.target.value); } },
+          list.map(function (item) { return h("option", { key: item.slug, value: item.slug }, item.name || item.slug); })),
+        h(BoardProjectBadge, { board: current, onUnbind: props.onUnbindProject }),
+        h("span", { className: "hermes-kanban-live", role: "status", "aria-label": boardCopy(locale, props.connection), title: boardCopy(locale, props.connection) }, boardCopy(locale, props.connection === "connected" ? "connectedShort" : props.connection))),
+      h("details", { className: "hermes-kanban-management" },
+        h("summary", null, boardCopy(locale, "manage")),
+        h("div", { className: "hermes-kanban-management-panel" },
+          h("div", { className: "hermes-kanban-management-actions" },
+            h(Button, { onClick: props.onSettingsClick, size: "sm" }, tx(t, "boardSettings", "Settings")),
+            h(Button, { onClick: props.onNewClick, size: "sm" }, tx(t, "newBoard", "+ New board")),
+            props.board !== "default" ? h(Button, { onClick: archiveBoard, size: "sm" }, tx(t, "archive", "Archive")) : null,
+            h(DocsLink, null)),
+          )),
     );
   }
 
@@ -2705,89 +2698,89 @@
     );
   }
 
-  // -------------------------------------------------------------------------
-  // Toolbar
-  // -------------------------------------------------------------------------
-
   function BoardToolbar(props) {
-    const { t } = useI18n();
-    const tenants = (props.board && props.board.tenants) || [];
-    const assignees = (props.board && props.board.assignees) || [];
-    return h("div", { className: "flex flex-wrap items-end gap-3" },
-      h("div", { className: "flex flex-col gap-1",
-                 title: "Fuzzy-match tasks by id, title, or description. Matches across all columns." },
-        h(Label, { className: "text-xs text-muted-foreground" }, tx(t, "search", "Search")),
-        h(Input, {
-          placeholder: tx(t, "filterCards", "Filter cards…"),
-          value: props.search,
-          onChange: function (e) { props.setSearch(e.target.value); },
-          className: "w-56 h-8",
-        }),
-      ),
-      h("div", { className: "flex flex-col gap-1",
-                 title: "Tenants are free-form tags on a task (e.g. customer, project, team). Set them via the task drawer or kanban_create." },
-        h(Label, { className: "text-xs text-muted-foreground" }, tx(t, "tenant", "Tenant")),
-        h(Select, Object.assign({
-          value: props.tenantFilter,
-          className: "h-8",
-        }, selectChangeHandler(props.setTenantFilter)),
-          h(SelectOption, { value: "" }, tx(t, "allTenants", "All tenants")),
-          tenants.map(function (tn) {
-            return h(SelectOption, { key: tn, value: tn }, tn);
-          }),
-        ),
-      ),
-      h("div", { className: "flex flex-col gap-1",
-                 title: "Filter by assigned Hermes profile. Profiles are the named agent identities that claim and work on tasks." },
-        h(Label, { className: "text-xs text-muted-foreground" }, tx(t, "assignee", "Assignee")),
-        h(Select, Object.assign({
-          value: props.assigneeFilter,
-          className: "h-8",
-        }, selectChangeHandler(props.setAssigneeFilter)),
-          h(SelectOption, { value: "" }, tx(t, "allProfiles", "All profiles")),
-          assignees.map(function (a) {
-            return h(SelectOption, { key: a, value: a }, a);
-          }),
-        ),
-      ),
-      h("label", { className: "flex items-center gap-2 text-xs",
-                   title: "Include archived tasks in the board view. Archived tasks are hidden by default." },
-        h(Checkbox, {
-          checked: props.includeArchived,
-          onCheckedChange: function (checked) { props.setIncludeArchived(checked === true); },
-        }),
-        tx(t, "showArchived", "Show archived"),
-      ),
-      h("label", { className: "flex items-center gap-2 text-xs",
-                   title: "Group the Running column by assigned profile" },
-        h(Checkbox, {
-          checked: props.laneByProfile,
-          onCheckedChange: function (checked) { props.setLaneByProfile(checked === true); },
-        }),
-        tx(t, "lanesByProfile", "Lanes by profile"),
-      ),
-      h("div", { className: "flex-1" }),
-      h(Button, {
-        onClick: props.onNudgeDispatch,
-        size: "sm",
-        title: "Wake the dispatcher to claim ready tasks now instead of waiting for the next tick. Use this after adding tasks if you want them picked up immediately.",
-      }, tx(t, "nudgeDispatcher", "Nudge dispatcher")),
-      h(Button, {
-        onClick: props.onRefresh,
-        size: "sm",
-        title: "Reload the board from the database. The board auto-refreshes on task events; this is for forcing a re-read.",
-      }, tx(t, "refresh", "Refresh")),
-      h(Button, {
-        onClick: function () {
-          props.setSearch("");
-          props.setTenantFilter("");
-          props.setAssigneeFilter("");
-          props.setIncludeArchived(false);
-        },
-        size: "sm",
-        title: "Clear all active filters (search, tenant, assignee, archived).",
-      }, tx(t, "clearFilters", "Clear filters")),
-    );
+    const { t, locale } = useI18n();
+    const [expanded, setExpanded] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [dispatching, setDispatching] = useState(false);
+    const count = [props.tenantFilter, props.includeArchived].filter(Boolean).length;
+    const active = props.search || props.assigneeFilter || props.statusFilter || count;
+    function select(value, onChange, label, options) {
+      return h("select", { value: value, "aria-label": label, onChange: function (e) { onChange(e.target.value); } }, options);
+    }
+    function clearFilters() { props.setSearch(""); props.setTenantFilter(""); props.setAssigneeFilter(""); props.setStatusFilter(""); props.setIncludeArchived(false); }
+    return h("div", { className: "hermes-kanban-controls" },
+      h("div", { className: "hermes-kanban-toolbar" },
+        h("div", { className: "hermes-kanban-view-tabs", role: "group", "aria-label": boardCopy(locale, "columns") },
+          ["board", "list"].map(function (view) { return h("button", { key: view, type: "button", "aria-pressed": props.boardView === view, onClick: function () { props.setBoardView(view); } }, boardCopy(locale, view + "View")); })),
+        h("div", { className: "hermes-kanban-search" }, h(BoardIcon, { name: "search" }),
+          h(Input, { id: "kanban-search", "aria-label": tx(t, "search", "Search"), placeholder: boardCopy(locale, "search"), value: props.search, onChange: function (e) { props.setSearch(e.target.value); } })),
+        select(props.assigneeFilter, props.setAssigneeFilter, boardCopy(locale, "agent"), [h("option", { key: "", value: "" }, boardCopy(locale, "profiles")), ...(props.board.assignees || []).map(function (agent) { return h("option", { key: agent, value: agent }, agent); })]),
+        select(props.statusFilter, props.setStatusFilter, boardCopy(locale, "status"), [h("option", { key: "", value: "" }, boardCopy(locale, "allStatuses")), ...props.board.columns.map(function (col) { return h("option", { key: col.name, value: col.name }, getColumnLabel(t, col.name, locale)); })]),
+        h("button", { type: "button", "aria-expanded": expanded, onClick: function () { setExpanded(!expanded); } }, boardCopy(locale, "moreFilters"), count ? " · " + count : ""),
+        h("button", { type: "button", disabled: refreshing, onClick: function () { setRefreshing(true); Promise.resolve(props.onRefresh()).finally(function () { setRefreshing(false); }); } }, refreshing ? boardCopy(locale, "refreshBusy") : tx(t, "refresh", "Refresh")),
+        active ? h("button", { type: "button", className: "hermes-kanban-clear", onClick: clearFilters }, boardCopy(locale, "clear")) : null),
+      props.boardView === "list" ? h("label", { className: "hermes-kanban-list-order" }, boardCopy(locale, "order"), select(props.listOrder, props.setListOrder, boardCopy(locale, "order"), [h("option", { key: "stage", value: "stage" }, boardCopy(locale, "byStage")), h("option", { key: "priority", value: "priority" }, boardCopy(locale, "byPriority"))])) : null,
+      expanded ? h("div", { className: "hermes-kanban-filter-panel" },
+        select(props.tenantFilter, props.setTenantFilter, tx(t, "tenant", "Tenant"), [h("option", { key: "", value: "" }, tx(t, "allTenants", "All tenants")), ...(props.board.tenants || []).map(function (tenant) { return h("option", { key: tenant, value: tenant }, tenant); })]),
+        h("label", null, h(Checkbox, { checked: props.includeArchived, onCheckedChange: function (v) { props.setIncludeArchived(v === true); } }), tx(t, "showArchived", "Show archived")),
+        h("label", null, h(Checkbox, { checked: props.laneByProfile, onCheckedChange: function (v) { props.setLaneByProfile(v === true); } }), boardCopy(locale, "group")),
+        h("button", { type: "button", disabled: dispatching, onClick: function () { setDispatching(true); Promise.resolve(props.onNudgeDispatch()).finally(function () { setDispatching(false); }); } }, boardCopy(locale, "dispatch"))) : null);
+  }
+
+  function TaskStatus(props) {
+    const { t, locale } = useI18n();
+    const statuses = Array.from(new Set([...(props.statuses || COLUMN_ORDER), props.task.status, "archived"]));
+    return h("select", { className: "hermes-kanban-task-status", "data-stage": props.task.status, value: props.task.status,
+      "aria-label": boardCopy(locale, "move") + ": " + props.task.title,
+      onClick: function (e) { e.stopPropagation(); },
+      onChange: function (e) { props.onMove(props.task.id, e.target.value); } },
+      statuses.map(function (status) { return h("option", { key: status, value: status }, getColumnLabel(t, status, locale)); }));
+  }
+
+  function TaskSignals(props) {
+    const { locale } = useI18n();
+    const task = props.task, zh = String(locale).startsWith("zh");
+    function stamp(value) { return new Date(value * 1000).toLocaleString(locale || "en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
+    const states = {
+      triage: zh ? "待澄清或拆解" : "Awaiting clarification or decomposition",
+      todo: !task.assignee ? (zh ? "尚未分配执行 Agent" : "No agent assigned") : (zh ? "尚未就绪；查看依赖与任务详情" : "Not ready; inspect dependencies and task details"),
+      ready: !task.assignee ? (zh ? "需要分配 Agent 才能调度" : "Assign an agent before dispatch") : (zh ? "等待调度领取" : "Waiting for dispatch"),
+      scheduled: task.scheduled_until ? (zh ? "计划时间：" : "Scheduled: ") + stamp(task.scheduled_until) : (zh ? "等待计划触发；未设置时间" : "Scheduled; no wake time set"),
+      review: zh ? "审核阶段；查看执行者与交付记录" : "In review; inspect agent and delivery records",
+      blocked: zh ? "已阻塞；查看原因与恢复条件" : "Blocked; inspect cause and recovery conditions",
+      done: task.latest_summary || (zh ? "查看交付结果与验收记录" : "Inspect delivery and acceptance records"),
+    };
+    const diagnostic = (task.diagnostics || []).find(function (item) { return item.severity === "critical" || item.severity === "error"; }) || (task.diagnostics || [])[0];
+    const error = task.status === "blocked" || task.consecutive_failures > 0 ? task.last_failure_error : null;
+    return h("div", { className: "hermes-kanban-task-signals" },
+      states[task.status] && !diagnostic && !error ? h("p", { title: states[task.status] }, states[task.status]) : null,
+      task.status === "running" ? h("p", null,
+        task.current_run_started_at ? (zh ? "本轮开始 " : "Current run started ") + stamp(task.current_run_started_at) : (zh ? "本轮开始时间未提供" : "Current run start unavailable"),
+        h("br"), task.last_heartbeat_at ? (zh ? "最近心跳 " : "Last heartbeat ") + stamp(task.last_heartbeat_at) : (zh ? "尚无心跳记录" : "No heartbeat recorded")) : null,
+      diagnostic ? h("p", { className: "hermes-kanban-task-diagnostic", title: diagnostic.detail || diagnostic.title }, diagnostic.title) : null,
+      error ? h("p", { className: "hermes-kanban-task-error", title: error }, (zh ? "最近错误：" : "Last error: ") + error) : null);
+  }
+
+  function TaskList(props) {
+    const { t, locale } = useI18n();
+    const tasks = props.board.columns.flatMap(function (col) { return col.tasks; });
+    if (props.listOrder === "priority") tasks.sort(function (a, b) { return (b.priority || 0) - (a.priority || 0); });
+    const statuses = props.board.columns.map(function (col) { return col.name; });
+    return h("table", { className: "hermes-kanban-task-list" },
+      h("caption", { className: "sr-only" }, String(locale).startsWith("zh") ? "列表排序只影响此视图，不改变任务调度顺序。" : "List ordering changes this view only, not dispatch order."),
+      h("thead", null, h("tr", null, ["", "task", "priority", "agent", "status"].map(function (key) { return h("th", { key: key, scope: "col" }, key ? boardCopy(locale, key) : h("span", { className: "sr-only" }, tx(t, "selected", "Select"))); }))),
+      h("tbody", null, tasks.map(function (task) {
+        return h("tr", { key: task.id, className: props.selectedIds.has(task.id) ? "hermes-kanban-task-row--selected" : "" },
+          h("td", { className: "hermes-kanban-list-check" }, h(Checkbox, { checked: props.selectedIds.has(task.id), "aria-label": "Select task " + task.id, onCheckedChange: function () { props.toggleSelected(task.id, true); } })),
+          h("td", { className: "hermes-kanban-list-title" }, h("span", { className: "hermes-kanban-card-id" }, task.id),
+            h("button", { type: "button", className: "hermes-kanban-list-open", onClick: function () { props.onOpen(task.id); } }, task.title),
+            task.progress ? h("span", { className: "hermes-kanban-progress" }, (String(locale).startsWith("zh") ? "已完成子任务 " : "Subtasks done ") + task.progress.done + "/" + task.progress.total) : null,
+            h(TaskSignals, { task: task })),
+          h("td", { className: "hermes-kanban-list-priority", "data-label": boardCopy(locale, "priority"), title: String(locale).startsWith("zh") ? "数值越大，越先调度" : "Higher values are dispatched first" }, task.priority || 0),
+          h("td", { className: "hermes-kanban-list-agent", "data-label": boardCopy(locale, "agent") }, task.assignee || tx(t, "unassigned", "Unassigned")),
+          h("td", { className: "hermes-kanban-list-status", "data-label": boardCopy(locale, "status") }, h(TaskStatus, { task: task, statuses: statuses, onMove: props.onMove })));
+      })));
   }
 
   // -------------------------------------------------------------------------
@@ -2981,7 +2974,24 @@
   // Columns
   // -------------------------------------------------------------------------
 
+  function StageNavigation(props) {
+    const { t, locale } = useI18n();
+    return h("div", { className: "hermes-kanban-stages", role: "group", "aria-label": boardCopy(locale, "columns") },
+      props.columns.map(function (col) {
+        return h(props.empty ? "span" : "button", {
+          key: col.name, type: props.empty ? undefined : "button", "data-stage": col.name,
+          "aria-controls": props.empty ? undefined : "kanban-column-" + col.name,
+          onClick: props.empty ? undefined : function () {
+            const pane = props.pane.current;
+            const target = Array.from(pane.children).find(function (el) { return el.getAttribute("data-kanban-column") === col.name; });
+            if (target) pane.scrollTo({ left: target.getBoundingClientRect().left - pane.getBoundingClientRect().left + pane.scrollLeft });
+          },
+        }, h("span", null, getColumnLabel(t, col.name, locale)), h("strong", null, col.tasks.length));
+      }));
+  }
+
   function BoardColumns(props) {
+    const { locale } = useI18n();
     const columnsRef = useRef(null);
     const panRef = useRef({ isPanning: false, startX: 0, scrollLeft: 0 });
     const [isPanning, setIsPanning] = useState(false);
@@ -3003,15 +3013,11 @@
       }
       window.addEventListener("resize", checkScrollable);
       return function () { window.removeEventListener("resize", checkScrollable); };
-    }, [checkScrollable, props.board]);
+    }, [checkScrollable, props.board, props.view]);
 
     const isPanBlockedTarget = useCallback(function (target) {
       if (!target) return true;
-      if (target.closest && target.closest(".hermes-kanban-card")) return true;
-      if (target.closest && target.closest(".hermes-kanban-column-add")) return true;
-      if (target.closest && target.closest(".hermes-kanban-col-check")) return true;
-      if (target.closest && target.closest("button,input,textarea,select,a,[role='button']")) return true;
-      return false;
+      return !!(target.closest && target.closest(".hermes-kanban-card,.hermes-kanban-column-add,.hermes-kanban-col-check,button,input,textarea,select,a,[role='button']"));
     }, []);
 
     const stopPan = useCallback(function () {
@@ -3078,22 +3084,14 @@
     const handleDragEnd = useCallback(function () {
       if (props.onDragEnd) props.onDragEnd();
     }, [props.onDragEnd]);
-    return h("div", {
-      ref: columnsRef,
-      className: cn(
-        "hermes-kanban-columns",
-        isScrollable ? "hermes-kanban-columns--scrollable" : "",
-        isPanning ? "hermes-kanban-columns--panning" : "",
-      ),
-      onDragStart: handleDragStart,
-      onDragEnd: handleDragEnd,
-      onMouseDown: handleMouseDown,
-    },
-      props.board.columns.map(function (col) {
-        return h(Column, {
+    function renderColumn(col) {
+      return h(Column, {
           key: col.name,
           column: col,
-          boardMeta: props.boardMeta,
+          statuses: props.board.columns.map(function (item) { return item.name; }),
+          onDragStart: props.onDragStart, onDragEnd: props.onDragEnd,
+          onCreateColumn: props.onCreateColumn,
+          hasFilters: props.hasFilters,
           laneByProfile: props.laneByProfile,
           selectedIds: props.selectedIds,
           failedIds: props.failedIds,
@@ -3104,23 +3102,24 @@
           onMove: props.onMove,
           onMoveSelected: props.onMoveSelected,
           onOpen: props.onOpen,
-          onCreate: props.onCreate,
-          allTasks: props.allTasks,
         });
-      }),
-      h(TrashDropZone, {
-        draggingTaskId: props.draggingTaskId,
-        selectedIds: props.selectedIds,
-        onDelete: props.onDelete,
-        onDeleteSelected: props.onDeleteSelected,
-      }),
-    );
+    }
+    const trash = h(TrashDropZone, { draggingTaskId: props.draggingTaskId, selectedIds: props.selectedIds, onDelete: props.onDelete, onDeleteSelected: props.onDeleteSelected });
+    if (props.hasFilters && props.board.columns.every(function (col) { return col.tasks.length === 0; })) return h("div", { className: "hermes-kanban-no-results", role: "status" }, boardCopy(locale, "noMatches"));
+    const empty = props.board.columns.every(function (col) { return col.tasks.length === 0; });
+    if (props.view === "list") return empty ? null : h(TaskList, props);
+    const visibleColumns = props.statusFilter ? props.board.columns.filter(function (col) { return col.name === props.statusFilter; }) : props.board.columns;
+    return h(React.Fragment, null,
+      h(StageNavigation, { columns: visibleColumns, pane: columnsRef, empty: empty }),
+      isScrollable ? h("div", { className: "hermes-kanban-stage-nav" },
+        h("span", null, boardCopy(locale, "scroll")),
+        ["left", "right"].map(function (direction) { return h("button", { key: direction, type: "button", "aria-label": boardCopy(locale, direction === "left" ? "previous" : "next"), onClick: function () { columnsRef.current.scrollBy({ left: direction === "left" ? -540 : 540 }); } }, h(BoardIcon, { name: direction })); })) : null,
+      !empty && h("div", { ref: columnsRef, role: "region", tabIndex: 0, "aria-label": boardCopy(locale, "columns"), className: cn("hermes-kanban-columns", isScrollable ? "hermes-kanban-columns--scrollable" : "", isPanning ? "hermes-kanban-columns--panning" : ""), onDragStart: handleDragStart, onDragEnd: handleDragEnd, onMouseDown: handleMouseDown }, visibleColumns.map(renderColumn), props.draggingTaskId ? trash : null));
   }
 
   function Column(props) {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const [dragOver, setDragOver] = useState(false);
-    const [showCreate, setShowCreate] = useState(false);
     const colRef = useRef(null);
 
     // Listen for our synthetic touch-drop events from attachTouchDrag().
@@ -3171,11 +3170,23 @@
       });
     }, [props.column, props.laneByProfile]);
 
-    const colHelp = getColumnHelp(t, props.column.name);
-    const colLabel = getColumnLabel(t, props.column.name);
+    const isChinese = String(locale).startsWith("zh");
+    const colHelp = isChinese && props.column.name === "review" ? "任务已完成实现，等待审核" : getColumnHelp(t, props.column.name);
+    const colLabel = isChinese && props.column.name === "review" ? "待审核" : getColumnLabel(t, props.column.name);
 
-    return h("div", {
-      ref: colRef,
+    function renderTask(tk) {
+      return h(TaskCard, {
+        key: tk.id, task: tk, selected: props.selectedIds.has(tk.id),
+        failed: props.failedIds && props.failedIds.has(tk.id), draggingTaskId: props.draggingTaskId,
+        draggingSource: props.draggingTaskId && props.selectedIds.has(props.draggingTaskId) && props.selectedIds.size > 1 && props.selectedIds.has(tk.id),
+        toggleSelected: props.toggleSelected, toggleRange: props.toggleRange, onOpen: props.onOpen,
+        onDragStart: props.onDragStart, onDragEnd: props.onDragEnd,
+        statuses: props.statuses, onMove: props.onMove,
+      });
+    }
+    return h("section", {
+      ref: colRef, id: "kanban-column-" + props.column.name, "data-stage": props.column.name,
+      "aria-labelledby": "kanban-title-" + props.column.name,
       "data-kanban-column": props.column.name,
       className: cn(
         "hermes-kanban-column",
@@ -3184,11 +3195,14 @@
       onDragOver: handleDragOver,
       onDragLeave: handleDragLeave,
       onDrop: handleDrop,
+      onDragStart: function (e) { const card = e.target.closest("[data-task-id]"); if (card && props.onDragStart) props.onDragStart(card.getAttribute("data-task-id")); },
+      onDragEnd: props.onDragEnd,
     },
       h("div", { className: "hermes-kanban-column-header",
                  title: colHelp || "" },
         h(Checkbox, {
           className: "hermes-kanban-col-check",
+          disabled: props.column.tasks.length === 0,
           title: "Select all tasks in this column",
           "aria-label": `Select all tasks in ${colLabel || props.column.name}`,
           checked: props.column.tasks.length > 0 && props.column.tasks.every(function (t) { return props.selectedIds.has(t.id); }),
@@ -3198,7 +3212,7 @@
           onClick: function (e) { e.stopPropagation(); },
         }),
         h("span", { className: cn("hermes-kanban-dot", COLUMN_DOT[props.column.name]) }),
-        h("span", { className: "hermes-kanban-column-label" },
+        h("h2", { className: "hermes-kanban-column-label", id: "kanban-title-" + props.column.name },
           colLabel || props.column.name),
         h("span", { className: "hermes-kanban-column-count",
                     title: `${props.column.tasks.length} task${props.column.tasks.length === 1 ? "" : "s"} in this column` },
@@ -3207,24 +3221,20 @@
           type: "button",
           className: "hermes-kanban-column-add",
           title: tx(t, "createTask", "Create task in this column"),
-          onClick: function () { setShowCreate(function (v) { return !v; }); },
-        }, showCreate ? "×" : "+"),
+          "aria-label": tx(t, "createTask", "Create task in this column") + " · " + colLabel,
+          onClick: function () { props.onCreateColumn(props.column.name); },
+        }, h(BoardIcon, { name: "plus" })),
       ),
       h("div", { className: "hermes-kanban-column-sub" },
         colHelp || ""),
-      showCreate ? h(InlineCreate, {
-        columnName: props.column.name,
-        allTasks: props.allTasks,
-        defaultWorkspaceKind: (props.boardMeta && props.boardMeta.default_workspace_kind) || "scratch",
-        defaultWorkspacePath: (props.boardMeta && props.boardMeta.default_workdir) || "",
-        onSubmit: function (body) {
-          props.onCreate(body).then(function () { setShowCreate(false); });
-        },
-        onCancel: function () { setShowCreate(false); },
-      }) : null,
       h("div", { className: "hermes-kanban-column-body" },
         props.column.tasks.length === 0
-          ? h("div", { className: "hermes-kanban-empty" }, tx(t, "noTasks", "— no tasks —"))
+          ? h("div", { className: "hermes-kanban-empty" },
+              h("span", null, boardCopy(locale, props.hasFilters ? "filtered" : "empty")),
+              !props.hasFilters ? h("button", {
+                type: "button", className: "hermes-kanban-empty-action",
+                onClick: function () { props.onCreateColumn(props.column.name); },
+              }, h(BoardIcon, { name: "plus" }), boardCopy(locale, "addHere")) : null)
           : lanes
             ? lanes.map(function (lane) {
                 return h("div", { key: lane.assignee, className: "hermes-kanban-lane" },
@@ -3232,32 +3242,10 @@
                     h("span", { className: "hermes-kanban-lane-name" }, lane.assignee),
                     h("span", { className: "hermes-kanban-lane-count" }, lane.tasks.length),
                   ),
-                  lane.tasks.map(function (tk) {
-                    return h(TaskCard, {
-                      key: tk.id, task: tk,
-                      selected: props.selectedIds.has(tk.id),
-                      failed: props.failedIds && props.failedIds.has(tk.id),
-                      draggingTaskId: props.draggingTaskId,
-                      draggingSource: props.draggingTaskId && props.selectedIds.has(props.draggingTaskId) && props.selectedIds.size > 1 && props.selectedIds.has(tk.id),
-                      toggleSelected: props.toggleSelected,
-                      toggleRange: props.toggleRange,
-                      onOpen: props.onOpen,
-                    });
-                  }),
+                  lane.tasks.map(renderTask),
                 );
               })
-            : props.column.tasks.map(function (tk) {
-                return h(TaskCard, {
-                  key: tk.id, task: tk,
-                  selected: props.selectedIds.has(tk.id),
-                  failed: props.failedIds && props.failedIds.has(tk.id),
-                  draggingTaskId: props.draggingTaskId,
-                  draggingSource: props.draggingTaskId && props.selectedIds.has(props.draggingTaskId) && props.selectedIds.size > 1 && props.selectedIds.has(tk.id),
-                  toggleSelected: props.toggleSelected,
-                  toggleRange: props.toggleRange,
-                  onOpen: props.onOpen,
-                });
-              }),
+            : props.column.tasks.map(renderTask),
       ),
     );
   }
@@ -3288,13 +3276,13 @@
   }
 
   function TaskCard(props) {
-    const { t: i18n } = useI18n();
+    const { t: i18n, locale } = useI18n();
     const t = props.task;
     const cardRef = useRef(null);
 
     useEffect(function () {
-      return attachTouchDrag(cardRef.current, t.id);
-    }, [t.id]);
+      return attachTouchDrag(cardRef.current, t.id, props.onDragStart, props.onDragEnd);
+    }, [t.id, props.onDragStart, props.onDragEnd]);
 
     const handleDragStart = function (e) {
       e.dataTransfer.setData(MIME_TASK, t.id);
@@ -3326,15 +3314,6 @@
       }
       props.onOpen(t.id);
     };
-    const handleKeyDown = function (e) {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        props.onOpen(t.id);
-      }
-      if (e.key === "Escape") {
-        if (props.toggleSelected) props.toggleSelected(t.id, false);
-      }
-    };
     const handleCheckedChange = function () {
       props.toggleSelected(t.id, true);
     };
@@ -3344,7 +3323,7 @@
 
     return h("div", {
       ref: cardRef,
-      "data-task-id": t.id,
+      "data-task-id": t.id, "data-stage": t.status,
       className: cn(
         "hermes-kanban-card",
         props.selected ? "hermes-kanban-card--selected" : "",
@@ -3353,16 +3332,16 @@
         stalenessClass(t),
       ),
       draggable: true,
-      tabIndex: 0,
-      role: "button",
+      role: "group",
       "aria-label": `${t.title || "untitled"} — ${t.id} — ${t.status}`,
       onDragStart: handleDragStart,
       onClick: handleClick,
-      onKeyDown: handleKeyDown,
     },
       h(Card, null,
         h(CardContent, { className: "hermes-kanban-card-content" },
           h("div", { className: "hermes-kanban-card-row" },
+            h(TaskStatus, { task: t, statuses: props.statuses, onMove: props.onMove }),
+
             h("label", {
               className: "hermes-kanban-card-check-wrap",
               title: tx(i18n, "selectForBulk", "Select for bulk actions"),
@@ -3407,7 +3386,7 @@
                     "hermes-kanban-progress",
                     progress.done === progress.total ? "hermes-kanban-progress--full" : "",
                   ),
-                  title: `${progress.done} of ${progress.total} child tasks done`,
+                  title: String(locale).startsWith("zh") ? `已完成 ${progress.done}/${progress.total} 个子任务` : `${progress.done} of ${progress.total} child tasks done`,
                 }, `${progress.done}/${progress.total}`)
               : null,
             needsAssignee
@@ -3418,8 +3397,9 @@
                 }, tx(i18n, "needsAssignee", "Needs assignee"))
               : null,
           ),
-          h("div", { className: "hermes-kanban-card-title" },
+          h("button", { type: "button", className: "hermes-kanban-card-title", onClick: function (e) { e.stopPropagation(); handleClick(e); } },
             t.title || tx(i18n, "untitled", "(untitled)")),
+          h(TaskSignals, { task: t }),
           h("div", { className: "hermes-kanban-card-row hermes-kanban-card-meta" },
             t.assignee
               ? h("span", { className: "hermes-kanban-assignee",
@@ -3450,15 +3430,13 @@
   // -------------------------------------------------------------------------
   // Create-task dialog (modal, with parent selector)
   //
-  // Launched from a column's [+] button. Was an inline form squeezed into
-  // the ~280px column (8 fields, unlabeled, no room to breathe); now a
-  // centered modal reusing the hermes-kanban-dialog chrome so the form is
-  // resizable-window friendly and every field has a visible label.
-  // -------------------------------------------------------------------------
-
+  // Shared by the board action and column creation controls.
   function InlineCreate(props) {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const [title, setTitle] = useState("");
+    const [submitting, setSubmitting] = useState(false);
+    const [submitError, setSubmitError] = useState(null);
+    const titleInput = useRef(null);
     const [assignee, setAssignee] = useState("");
     const [priority, setPriority] = useState(0);
     const [parent, setParent] = useState("");
@@ -3480,7 +3458,7 @@
 
     const submit = function () {
       const trimmed = title.trim();
-      if (!trimmed) return;
+      if (!trimmed || submitting) return;
       const body = {
         title: trimmed,
         assignee: assignee.trim() || null,
@@ -3510,10 +3488,11 @@
         const gmt = parseInt(goalMaxTurns, 10);
         if (Number.isFinite(gmt) && gmt > 0) body.goal_max_turns = gmt;
       }
-      props.onSubmit(body);
-      setTitle(""); setAssignee(""); setPriority(0); setParent(""); setSkills("");
-      setWorkspaceKind(defaultWorkspaceKind); setWorkspacePath(defaultWorkspacePath);
-      setGoalMode(false); setGoalMaxTurns("");
+      setSubmitting(true); setSubmitError(null);
+      Promise.resolve(props.onSubmit(body)).catch(function (error) {
+        setSubmitError(parseApiErrorMessage(error));
+        requestAnimationFrame(function () { if (titleInput.current) titleInput.current.focus(); });
+      }).finally(function () { setSubmitting(false); });
     };
 
     const showPathInput = workspaceKind !== "scratch";
@@ -3529,20 +3508,30 @@
 
     return h("div", {
       className: "hermes-kanban-dialog-backdrop",
-      onClick: function (e) { if (e.target === e.currentTarget) props.onCancel(); },
-      onKeyDown: function (e) { if (e.key === "Escape") props.onCancel(); },
+      onClick: function (e) { if (e.target === e.currentTarget && !submitting) props.onCancel(); },
+      onKeyDown: function (e) {
+        if (e.key === "Escape" && !submitting) props.onCancel();
+        if (e.key !== "Tab") return;
+        const controls = Array.from(e.currentTarget.querySelectorAll("button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex='0']")).filter(function (el) { return el.getClientRects().length; });
+        const first = controls[0], last = controls[controls.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      },
     },
       h("form", {
         className: "hermes-kanban-dialog hermes-kanban-create-dialog",
+        role: "dialog", "aria-modal": true, "aria-labelledby": "kanban-create-title",
         onSubmit: function (e) { e.preventDefault(); submit(); },
       },
-        h("div", { className: "hermes-kanban-dialog-title" },
-          tx(t, "newTaskTitle", "New task — {column}",
-            { column: getColumnLabel(t, props.columnName) || props.columnName })),
-        h("div", { className: "flex flex-col gap-3" },
+        h("div", { className: "hermes-kanban-dialog-title", id: "kanban-create-title" },
+          props.columnName === "triage" ? boardCopy(locale, "addTask") : tx(t, "newTaskTitle", "New task — {column}",
+            { column: getColumnLabel(t, props.columnName, locale) || props.columnName })),
+        props.columnName === "triage" ? h(AutomationHint, { settings: props.automation }) : null,
+        h("fieldset", { className: "hermes-kanban-create-fields", disabled: submitting },
           h("div", { className: "flex flex-col gap-1" },
-            fieldLabel(tx(t, "taskTitleLabel", "Title")),
+            h(Label, { htmlFor: "kanban-requirement-title", className: "text-xs" }, String(locale).startsWith("zh") ? "需求内容" : tx(t, "taskTitleLabel", "Title")),
             h("textarea", {
+              id: "kanban-requirement-title", ref: titleInput,
               value: title,
               onChange: function (e) { setTitle(e.target.value); },
               onKeyDown: function (e) {
@@ -3553,9 +3542,40 @@
                 : tx(t, "taskTitlePlaceholder", "New task title…"),
               autoFocus: true,
               className: "text-sm min-h-[3rem] max-h-48 resize-y w-full border border-input bg-transparent px-2 py-1 rounded-md focus:outline-none focus:ring-2 focus:ring-ring",
-              rows: 3,
+              rows: 4,
             }),
           ),
+          h("div", { className: "flex flex-col gap-1" },
+            fieldLabel(tx(t, "workspace", "Workspace")),
+            h("div", { className: "flex gap-2" },
+              h(Select, Object.assign({
+                value: workspaceKind,
+                title: "Choose whether task files are temporary or preserved after completion.",
+                className: "h-8 text-sm flex-1",
+              }, selectChangeHandler(setWorkspaceKind)),
+                h(SelectOption, { value: "scratch" },
+                  (String(locale).startsWith("zh") ? "临时工作区（完成后删除）" : tx(t, "workspaceScratch", "Temporary — deleted on completion"))),
+                h(SelectOption, { value: "worktree" },
+                  (String(locale).startsWith("zh") ? "Git 工作树（保留文件）" : tx(t, "workspaceWorktree", "Git worktree — preserved"))),
+                h(SelectOption, { value: "dir" },
+                  (String(locale).startsWith("zh") ? "已有目录（保留文件）" : tx(t, "workspaceDir", "Directory — preserved"))),
+              ),
+              showPathInput ? h(Input, {
+                value: workspacePath,
+                onChange: function (e) { setWorkspacePath(e.target.value); },
+                placeholder: pathPlaceholder,
+                className: "h-8 text-sm flex-1",
+              }) : null,
+            ),
+            workspaceKind === "scratch" ? h("div", {
+              className: "text-xs text-destructive",
+              role: "alert",
+            }, String(locale).startsWith("zh") ? "任务完成后，临时工作区及其中的文件将被删除。" : tx(t, "workspaceScratchWarning",
+              "This workspace and any files left in it are deleted when the task completes.")) : null,
+          ),
+          h("details", { className: "hermes-kanban-create-options" },
+            h("summary", null, boardCopy(locale, "advanced")),
+            h("div", { className: "flex flex-col gap-3" },
           h("div", { className: "flex gap-2" },
             h("div", { className: "flex flex-col gap-1 flex-1" },
               fieldLabel(props.columnName === "triage"
@@ -3603,34 +3623,6 @@
             }),
           ),
           h("div", { className: "flex flex-col gap-1" },
-            fieldLabel(tx(t, "workspace", "Workspace")),
-            h("div", { className: "flex gap-2" },
-              h(Select, Object.assign({
-                value: workspaceKind,
-                title: "Choose whether task files are temporary or preserved after completion.",
-                className: "h-8 text-sm flex-1",
-              }, selectChangeHandler(setWorkspaceKind)),
-                h(SelectOption, { value: "scratch" },
-                  tx(t, "workspaceScratch", "Temporary — deleted on completion")),
-                h(SelectOption, { value: "worktree" },
-                  tx(t, "workspaceWorktree", "Git worktree — preserved")),
-                h(SelectOption, { value: "dir" },
-                  tx(t, "workspaceDir", "Directory — preserved")),
-              ),
-              showPathInput ? h(Input, {
-                value: workspacePath,
-                onChange: function (e) { setWorkspacePath(e.target.value); },
-                placeholder: pathPlaceholder,
-                className: "h-8 text-sm flex-1",
-              }) : null,
-            ),
-            workspaceKind === "scratch" ? h("div", {
-              className: "text-xs text-destructive",
-              role: "alert",
-            }, tx(t, "workspaceScratchWarning",
-              "This workspace and any files left in it are deleted when the task completes.")) : null,
-          ),
-          h("div", { className: "flex flex-col gap-1" },
             fieldLabel(tx(t, "parentLabel", "Parent task"),
               tx(t, "parentLabelHint", "(child stays blocked until the parent is done)")),
             h(Select, Object.assign({
@@ -3668,18 +3660,21 @@
               min: 1,
             }) : null,
           ),
+            )),
         ),
+        submitError ? h("p", { role: "alert", className: "text-sm text-destructive" }, submitError) : null,
         h("div", { className: "hermes-kanban-dialog-actions" },
           h(Button, {
             type: "button",
             onClick: props.onCancel,
+            disabled: submitting,
             size: "sm",
           }, tx(t, "cancel", "Cancel")),
           h(Button, {
             type: "submit",
             size: "sm",
-            disabled: !title.trim(),
-          }, tx(t, "create", "Create")),
+            disabled: !title.trim() || submitting,
+          }, submitting ? tx(t, "creating", "Creating…") : tx(t, "create", "Create")),
         ),
       ),
     );

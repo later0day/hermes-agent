@@ -20,16 +20,18 @@ Throughout the tutorial, **code blocks labelled `bash` are commands *you* run.**
 
 ![Kanban board overview](/img/kanban-tutorial/01-board-overview.png)
 
-Six columns, left to right:
+Eight workflow columns, left to right:
 
 - **Triage** — raw ideas. By default the dispatcher auto-runs the **decomposer** on tasks here: the built-in decomposer uses `auxiliary.kanban_decomposer`, reads your agent roster + descriptions, and produces a graph of child tasks routed to the best-fit specialists. The original task is held alive as the parent so its assignee (`kanban.orchestrator_profile`, or the active default agent when unset) wakes back up to judge completion when everything finishes. Flip the **Orchestration: Auto/Manual** pill at the top of the kanban page to switch modes. In Manual mode click **⚗ Decompose** on a card, or run `hermes kanban decompose <id>` / `/kanban decompose <id>`. For single tasks that don't need fan-out, **✨ Specify** does a one-shot spec rewrite (goal, approach, acceptance criteria) and promotes to `todo`. Configure the models under `auxiliary.kanban_decomposer` and `auxiliary.triage_specifier` in `config.yaml`. See [Auto vs Manual orchestration](./kanban#auto-vs-manual-orchestration) in the main Kanban guide.
 - **Todo** — created but waiting on dependencies, or not yet assigned.
+- **Scheduled** — parked for a scheduled follow-up, with an optional wake deadline.
 - **Ready** — assigned and waiting for the dispatcher to claim.
 - **In progress** — a worker is actively running the task. With "Lanes by profile" on (the default), this column sub-groups by assignee so you can see at a glance what each worker is doing.
 - **Blocked** — a worker asked for human input, or the circuit breaker tripped.
+- **Review** — implementation has been submitted for review. A reviewer agent can run this stage; request changes and approval remain distinct from blocking on an external issue.
 - **Done** — completed.
 
-The top bar has filters for search, tenant, and assignee, plus a `Lanes by profile` toggle and a `Nudge dispatcher` button that runs one dispatch tick right now instead of waiting for the daemon's next interval. Clicking any card opens its drawer on the right.
+The top bar switches between board and list layouts, with search, agent, and status filters. View options contains tenant filtering, archived tasks, agent lanes, and manual dispatch. Manual dispatch runs one tick instead of waiting for the daemon's next interval. Clicking a card opens its drawer on the right; a status selector also permits transitions without dragging.
 
 ### Flat view
 
