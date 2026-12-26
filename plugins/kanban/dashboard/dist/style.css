@@ -1589,74 +1589,69 @@
 
 /* Recent completed/archived tasks, surfaced so history is discoverable
    without opening every Done card. */
-.hermes-kanban-history {
-  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
-  background: color-mix(in srgb, var(--color-foreground) 3%, transparent);
-  border-radius: 0.5rem;
-  overflow: hidden;
-}
+.hermes-kanban-history { overflow: hidden; }
 .hermes-kanban-history-bar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.75rem;
-  font-size: 0.8125rem;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border);
 }
-.hermes-kanban-history-icon {
-  color: var(--color-muted-foreground, #888);
-}
-.hermes-kanban-history-text {
-  flex: 1;
-  font-weight: 600;
-}
-.hermes-kanban-history-toggle {
-  background: transparent;
-  border: 1px solid rgba(120, 120, 140, 0.3);
-  border-radius: 0.3rem;
-  padding: 0.15rem 0.55rem;
-  font-size: 0.75rem;
-  color: inherit;
-  cursor: pointer;
-}
-.hermes-kanban-history-toggle:hover {
-  background: color-mix(in srgb, var(--color-foreground) 6%, transparent);
-}
-.hermes-kanban-history-list {
-  border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
-}
+.hermes-kanban-history-icon { display: inline-flex; color: var(--color-muted-foreground); }
+.hermes-kanban-history-text { flex: 1; margin: 0; }
 .hermes-kanban-history-row {
   width: 100%;
-  display: flex;
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr) minmax(0, 16rem);
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.32rem 0.75rem;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 12px;
   background: transparent;
   border: 0;
   color: inherit;
   text-align: left;
   cursor: pointer;
 }
-.hermes-kanban-history-row:hover {
-  background: color-mix(in srgb, var(--color-foreground) 5%, transparent);
+.hermes-kanban-history-row + .hermes-kanban-history-row { border-top: 1px solid var(--color-border); }
+.hermes-kanban-history-row:hover { background: color-mix(in srgb, var(--color-foreground) 5%, transparent); }
+/* Keep keyboard focus inside the row so the panel cannot crop it into two bright rules. */
+.hermes-kanban .hermes-kanban-history .hermes-kanban-history-row:focus-visible {
+  outline: 1px solid var(--color-ring);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
 }
 .hermes-kanban-history-row-id {
-  min-width: 7rem;
-  font-family: ui-monospace, SFMono-Regular, monospace;
-  font-size: 0.75rem;
-  color: var(--color-muted-foreground, #888);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--color-muted-foreground);
 }
 .hermes-kanban-history-row-title {
-  flex: 1;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.8125rem;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .hermes-kanban-history-row-meta {
-  flex-shrink: 0;
-  font-size: 0.75rem;
-  color: var(--color-muted-foreground, #888);
+  min-width: 0;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 700px) {
+  .hermes-kanban-history-row { grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr); gap: 4px 12px; }
+  .hermes-kanban-history-row-id { grid-column: 1; grid-row: 1; }
+  .hermes-kanban-history-row-meta { grid-column: 2; grid-row: 1; font-size: 11px; }
+  .hermes-kanban-history-row-title { grid-column: 1 / -1; grid-row: 2; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 }
 
 /* Swarm graph overview. This is presentation-only: it renders the existing

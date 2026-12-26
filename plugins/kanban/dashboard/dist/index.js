@@ -18,7 +18,7 @@
   const { React } = SDK;
   const h = React.createElement;
   const {
-    Card, CardContent,
+    Card, CardContent, CardTitle,
     Badge, Button, Input, Label, Select, SelectOption,
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
   } = SDK.components;
@@ -72,7 +72,7 @@
     const paths = {
       board: "M4 4h16v16H4zM10 4v16M16 4v16", check: "m5 12 4 4L19 6",
       plus: "M12 5v14M5 12h14", search: "m21 21-4.5-4.5M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
-      left: "m14 6-6 6 6 6", right: "m10 6 6 6-6 6",
+      left: "m14 6-6 6 6 6", right: "m10 6 6 6-6 6", history: "M3 11a9 9 0 1 1 2.6 7M3 4v7h7M12 7v5l3 2",
     };
     return h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
       h("path", { d: paths[props.name] }));
@@ -1522,17 +1522,17 @@
     );
     if (historyTasks.length === 0) return null;
     const visible = expanded ? historyTasks : historyTasks.slice(0, 5);
-    return h("div", { className: "hermes-kanban-history" },
+    return h(Card, { className: "hermes-kanban-history" },
       h("div", { className: "hermes-kanban-history-bar" },
-        h("span", { className: "hermes-kanban-history-icon" }, "↺"),
-        h("span", { className: "hermes-kanban-history-text" },
+        h("span", { className: "hermes-kanban-history-icon" }, h(BoardIcon, { name: "history" })),
+        h(CardTitle, { className: "hermes-kanban-history-text" },
           `${(String(locale).startsWith("zh") ? "近期历史" : tx(t, "recentHistory", "Recent history"))} (${historyTasks.length})`),
         historyTasks.length > 5
-          ? h("button", {
+          ? h(Button, { size: "sm", outlined: true,
               className: "hermes-kanban-history-toggle",
               type: "button",
               onClick: function () { setExpanded(function (x) { return !x; }); },
-            }, expanded ? tx(t, "showLess", "Show less") : tx(t, "showAll", "Show all"))
+            }, expanded ? (String(locale).startsWith("zh") ? "收起" : tx(t, "showLess", "Show less")) : (String(locale).startsWith("zh") ? "展开全部" : tx(t, "showAll", "Show all")))
           : null,
       ),
       h("div", { className: "hermes-kanban-history-list" },
@@ -1543,12 +1543,12 @@
             type: "button",
             className: "hermes-kanban-history-row",
             onClick: function () { props.onOpen(task.id); },
-            title: "Open task run history",
+            title: task.title || task.id,
           },
-            h("span", { className: "hermes-kanban-history-row-id" }, task.id),
+            h("span", { className: "hermes-kanban-history-row-id", title: task.id }, task.id),
             h("span", { className: "hermes-kanban-history-row-title" }, task.title || task.id),
             h("span", { className: "hermes-kanban-history-row-meta" },
-              `${task.status}${task.assignee ? ` · @${task.assignee}` : ""}${when && timeAgo ? ` · ${timeAgo(when)}` : ""}`),
+              `${getColumnLabel(t, task.status, locale)}${task.assignee ? ` · @${task.assignee}` : ""}${when && timeAgo ? ` · ${timeAgo(when)}` : ""}`),
           );
         }),
       ),
