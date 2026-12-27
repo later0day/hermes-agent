@@ -154,7 +154,7 @@ starts no `workflow_run` workflow when it completes. This is why:
 
 ### Runners
 
-The main CI graph, its reusable test workflows, the CI review reporter, and standalone
+The main CI graph, its reusable test workflows, the CI review reporter, catalog approval relays, and standalone
 Docker/Nix checks select runners by repository. `NousResearch/hermes-agent` retains its
 Blacksmith and larger Windows ARM runners. Forks use standard GitHub-hosted
 `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`, and `macos-15`
