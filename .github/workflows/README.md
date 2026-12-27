@@ -160,8 +160,9 @@ Blacksmith and larger Windows ARM runners. Forks use standard GitHub-hosted
 `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`, and `macos-15`
 runners, with the same OS/architecture. These workflows use the pinned upstream
 `actions/checkout` and ordinary Actions caches; Blacksmith is unavailable to personal
-repositories. Fork Python jobs reduce worker counts and allow longer suite deadlines
-without removing tests or making failures advisory.
+repositories. Fork Python jobs use twelve slices with per-file process isolation,
+reduce worker counts, and allow longer suite deadlines without removing tests or
+making failures advisory. Upstream retains its six slices.
 
 This adapts CI execution, not deployment to a fork owner's server. Protected upstream
 Docker publishing, release signing, and docs deployment keep their repository and
