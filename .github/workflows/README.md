@@ -154,6 +154,20 @@ starts no `workflow_run` workflow when it completes. This is why:
 
 ### Runners
 
+The main CI graph, its reusable test workflows, the CI review reporter, and standalone
+Docker/Nix checks select runners by repository. `NousResearch/hermes-agent` retains its
+Blacksmith and larger Windows ARM runners. Forks use standard GitHub-hosted
+`ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`, and `macos-15`
+runners, with the same OS/architecture. These workflows use the pinned upstream
+`actions/checkout` and ordinary Actions caches; Blacksmith is unavailable to personal
+repositories. Fork Python jobs reduce worker counts and allow longer suite deadlines
+without removing tests or making failures advisory.
+
+This adapts CI execution, not deployment to a fork owner's server. Protected upstream
+Docker publishing, release signing, and docs deployment keep their repository and
+credential gates. Their Blacksmith-only build services are not enabled for forks.
+
+
 `blacksmith-*` labels are Blacksmith runners (`2vcpu`/`4vcpu` for small jobs,
 `8vcpu`/`16vcpu`/`32vcpu` for test suites and builds, `-arm` for native arm64). For the
 CI jobs measured when right-sizing, a halving of the cores was kept only where the job got
