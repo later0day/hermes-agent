@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 import { buildTui } from '../scripts/build/tui.mjs'
 import { buildWeb } from '../scripts/build/web.mjs'
+import { productCurrent as preparedProductCurrent } from '../scripts/build/freshness.mjs'
 import { productOutput, publishDirectory, withProduct } from '../scripts/build/frontend-common.mjs'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -183,6 +184,42 @@ test('web compiles with prepared icons and workspace-local tools without writing
   await buildWeb({ source, icons, out: second })
   expect(readFileSync(path.join(second, 'index.html'))).toEqual(readFileSync(path.join(out, 'index.html')))
 }, 30_000)
+
+test('web compiles against immutable prepared documentation without a docs toolchain', async () => {
+  const base = fixture()
+  const source = path.join(base, 'source')
+  const icons = path.join(base, 'icons')
+  const documentation = path.join(base, 'prepared documentation')
+  const out = path.join(base, 'product')
+  webSource(source)
+  rmSync(path.join(source, 'apps/docs'), { recursive: true })
+  dependency(source, 'web', 'typescript')
+  dependency(source, 'web', 'vite')
+  put(icons, 'web/public/favicon.ico', 'icon')
+  put(documentation, 'index.html', '<h1>Prepared docs</h1>')
+  put(documentation, 'guide/index.html', '<h1>Guide</h1>')
+  await buildWeb({ source, icons, documentation, out })
+  expect(readFileSync(path.join(out, 'documentation/index.html'), 'utf8')).toContain('Prepared docs')
+  expect(readFileSync(path.join(out, 'documentation/guide/index.html'), 'utf8')).toContain('Guide')
+  expect(existsSync(path.join(source, 'apps/docs'))).toBe(false)
+  expect(preparedProductCurrent({ source, product: 'web', out })).toBe(true)
+  put(documentation, 'guide/index.html', '<h1>New guide</h1>')
+  expect(preparedProductCurrent({ source, product: 'web', out })).toBe(false)
+}, 30_000)
+
+test('web refuses missing or overlapping prepared documentation', async () => {
+  const base = fixture()
+  const source = path.join(base, 'source')
+  const icons = path.join(base, 'icons')
+  const documentation = path.join(base, 'documentation')
+  webSource(source)
+  put(icons, 'web/public/favicon.ico', 'icon')
+  mkdirSync(documentation)
+  await expect(buildWeb({ source, icons, documentation, out: path.join(base, 'product') })).rejects.toThrow(/index.html/)
+  put(documentation, 'index.html', 'keep')
+  await expect(buildWeb({ source, icons, documentation, out: path.join(documentation, 'product') })).rejects.toThrow(/overlap/)
+  expect(readFileSync(path.join(documentation, 'index.html'), 'utf8')).toBe('keep')
+})
 
 test('web rejects missing icons and compiler failures without publishing stale success', async () => {
   const base = fixture()

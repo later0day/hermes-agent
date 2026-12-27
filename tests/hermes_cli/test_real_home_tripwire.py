@@ -216,14 +216,14 @@ def test_checkout_inside_a_guarded_root_is_not_hermes_state():
         guard.check(PROJECT_ROOT.parent / "config.yaml")
 
 
-@pytest.mark.parametrize("kind", ["environments", "test-environment"])
+@pytest.mark.parametrize("kind", ["0123456789abcdef/environments", "0123456789abcdef/test-environment", "test-environments"])
 def test_pm_generation_dir_around_the_running_venv_is_the_interpreter(tmp_path, kind):
     """scripts/run_tests.sh runs ``<home>/installs/<key>/<kind>/<gen>/venv`` with HOME pointed at the
     run's fake home, so that venv sits under the guarded root. `hermes update` probes
     ``<venv>/../hermes_cli/main.py`` (update_owning_install) and must not trip the guard."""
     from tests.home_io_guard import _pm_generation_dirs
 
-    generation = tmp_path / ".hermes" / "installs" / "0123456789abcdef" / kind / "gen-1"
+    generation = tmp_path / ".hermes" / "installs" / kind / "gen-1"
     venv = generation / "venv"
     venv.mkdir(parents=True)
     assert _pm_generation_dirs([venv]) == {generation.resolve()}

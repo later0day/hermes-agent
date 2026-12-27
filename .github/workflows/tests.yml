@@ -122,7 +122,8 @@ jobs:
         env:
           HERMES_TEST_SLICE: ${{ matrix.slice }}/6
           HERMES_TEST_FORKSERVER: "1"
-          HERMES_TEST_POOLED: "1"
+          # Keep fork files isolated: pooled pytest workers leak module-level mocks between files.
+          HERMES_TEST_POOLED: ${{ github.repository == 'NousResearch/hermes-agent' && '1' || '0' }}
           HERMES_TEST_WORKERS: ${{ github.repository == 'NousResearch/hermes-agent' && 24 || 4 }}
           HERMES_TEST_FILE_TIMEOUT: ${{ github.repository == 'NousResearch/hermes-agent' && 600 || 1200 }}
           # Ensure tests don't accidentally call real APIs

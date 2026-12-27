@@ -1,5 +1,8 @@
 # Dashboard compilation consumes prepared icons; no npm lifecycle preparation.
-{ hermesNpmLib, generatedIcons, ... }:
+{ callPackage, hermesNpmLib, generatedIcons, ... }:
+let
+  documentation = callPackage ./documentation.nix { nodejs = hermesNpmLib.nodejs; };
+in
 hermesNpmLib.buildPnpmPackage {
   dirs = [
     "web"
@@ -10,10 +13,11 @@ hermesNpmLib.buildPnpmPackage {
   ];
 
   doCheck = false;
+  passthru.documentation = documentation;
 
   buildPhase = ''
     runHook preBuild
-    node scripts/build/web.mjs --source "$PWD" --icons ${generatedIcons} --out "$TMPDIR/web-product"
+    node scripts/build/web.mjs --source "$PWD" --icons ${generatedIcons} --documentation ${documentation} --out "$TMPDIR/web-product"
     runHook postBuild
   '';
 

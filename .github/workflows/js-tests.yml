@@ -208,7 +208,9 @@ jobs:
       - name: Run all workspace checks
         env:
           OXLINT_WARN_BASE: ${{ steps.lint-base.outputs.base }}
-        run: just check-js-ci --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
+        # Each Vitest invocation already sizes itself to this host; on a fork's
+        # standard runner, running workspaces together multiplies that CPU budget.
+        run: just check-js-ci --shard "${{ matrix.shard }}/${{ strategy.job-total }}" --concurrency "${{ github.repository == 'NousResearch/hermes-agent' && 16 || 1 }}"
 
       # Pull requests only read it: a PR's cache is visible to that PR alone.
       - name: Save TypeScript build info

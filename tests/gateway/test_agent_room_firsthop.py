@@ -144,23 +144,26 @@ def test_parse_unrelated_decoder_errors_propagate(error_type):
     assert raised.value is error
 
 
-@pytest.mark.parametrize(
-    "raw,error_type",
-    [
-        pytest.param('{"members":[}', json.JSONDecodeError, id="malformed"),
-        pytest.param(
-            # Python 3.14's native decoder guard is independent of the Python recursion limit.
-            '{"members":' + '[' * 100_000 + '"finance"' + ']' * 100_000 + '}',
-            RecursionError,
-            id="deep-nesting",
-        ),
-    ],
-)
-def test_parse_invalid_json_preserves_safe_fallback(raw, error_type):
-    with pytest.raises(error_type):
+def test_parse_invalid_json_preserves_safe_fallback():
+    raw = '{"members":[}'
+    with pytest.raises(json.JSONDecodeError):
         json.loads(raw)
-    result = parse_first_hop(raw, NAMES, "customer_service")
-    assert result == FirstHopResult(members=["customer_service"], matched=False, reason="")
+    assert parse_first_hop(raw, NAMES, "customer_service") == FirstHopResult(
+        members=["customer_service"], matched=False, reason="")
+
+
+def test_parse_deep_nesting_preserves_safe_fallback():
+    # Native JSON nesting limits vary across Python versions and runner platforms.
+    # Whether decoding refuses the depth or produces a non-string member, routing stays safe.
+    raw = '{"members":' + '[' * 100_000 + '"finance"' + ']' * 100_000 + '}'
+    assert parse_first_hop(raw, NAMES, "customer_service") == FirstHopResult(
+        members=["customer_service"], matched=False, reason="")
+
+
+def test_parse_decoder_recursion_error_preserves_safe_fallback():
+    with patch("gateway.agent_room_firsthop.json.loads", side_effect=RecursionError("JSON nesting")):
+        assert parse_first_hop('{"members":["finance"]}', NAMES, "customer_service") == FirstHopResult(
+            members=["customer_service"], matched=False, reason="")
 
 
 def test_parse_overlong_integer_preserves_safe_fallback():

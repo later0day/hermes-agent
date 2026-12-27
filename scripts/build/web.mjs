@@ -169,8 +169,15 @@ export async function buildWeb(options) {
   // Icon inputs can be outside source but are still read-only build inputs.
   productOutput(options.icons, out, ['web/public'])
   const root = path.join(source, 'web')
-  const docs = await prepareDocumentation(source)
-  const inputs = buildInputs(source, 'web', { icons: publicIcons })
+  const prepared = { icons: publicIcons }
+  if (options.documentation) {
+    const { source: documentation } = productOutput(options.documentation, out, ['.'])
+    const index = path.join(documentation, 'index.html')
+    if (!existsSync(index) || !statSync(index).isFile()) throw new Error('Prepared documentation must contain index.html')
+    prepared.documentation = documentation
+  }
+  const docs = prepared.documentation ? null : await prepareDocumentation(source)
+  const inputs = buildInputs(source, 'web', prepared)
   const tsModule = await import(pathToFileURL(workspaceTool(source, 'web', 'typescript')).href)
   const { build } = await import(pathToFileURL(workspaceTool(source, 'web', 'vite')).href)
   await withProduct(out, async (product, scratch) => {
@@ -189,7 +196,8 @@ export async function buildWeb(options) {
       build: { outDir: product, emptyOutDir: true }
     })
     if (!existsSync(path.join(product, 'index.html'))) throw new Error('Web build did not produce index.html')
-    await exportDocumentation(docs, product)
+    if (prepared.documentation) cpSync(prepared.documentation, path.join(product, 'documentation'), { recursive: true })
+    else await exportDocumentation(docs, product)
     recordProduct({ source, product: 'web', out: product, inputs })
   }, { source })
   return { out, index: path.join(out, 'index.html') }
@@ -199,7 +207,7 @@ if (isMain(import.meta.url)) {
   try {
     const options = process.argv.length === 2
       ? { source: repoRoot, icons: repoRoot, out: path.join(repoRoot, 'hermes_cli/web_dist') }
-      : frontendArgs(process.argv.slice(2), { icons: { type: 'string' } })
+      : frontendArgs(process.argv.slice(2), { icons: { type: 'string' }, documentation: { type: 'string' } })
     const result = await buildWeb(options)
     console.log(`built ${result.index}`)
   } catch (error) {

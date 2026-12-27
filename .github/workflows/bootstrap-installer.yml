@@ -35,9 +35,8 @@ jobs:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ inputs.commit }}
-          # The mirror step pushes HEAD to a fresh bare repo — a shallow
-          # checkout can't (git: "shallow update not allowed").
-          fetch-depth: 0
+          # The protocol test installs the pinned tree, not its full history.
+          fetch-depth: 1
 
       - name: Stage manifest is well-formed protocol v1 (piped, as `curl | bash` runs it)
         shell: bash
@@ -66,8 +65,11 @@ jobs:
           # detached HEAD, so mirror it onto a named branch first.
           mirror="$RUNNER_TEMP/source-mirror.git"
           git init --bare "$mirror"
-          sha="$(git rev-parse HEAD)"
-          git push "$mirror" "HEAD:refs/heads/ci-under-test"
+          # A standalone root commit carries the exact candidate tree without
+          # importing its full history or handing a shallow source to the installer.
+          sha="$(printf 'Installer fixture of %s\n' "$(git rev-parse HEAD)" | \
+            git -c user.name='Hermes CI' -c user.email=ci@example.invalid commit-tree 'HEAD^{tree}')"
+          git push "$mirror" "$sha:refs/heads/ci-under-test"
           echo "mirror=$mirror" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 

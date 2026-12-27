@@ -48,7 +48,7 @@ eval(fnSrc);
 // A real tap: pointerdown then pointerup with sub-threshold jitter must NOT claim the gesture.
 const tapEl = new FakeEl();
 attachTouchDrag(tapEl, "task-tap");
-const tapDown = { pointerType: "touch", clientX: 100, clientY: 100, preventDefault() { this._pd = true; } };
+const tapDown = { target: tapEl, pointerType: "touch", clientX: 100, clientY: 100, preventDefault() { this._pd = true; } };
 tapEl.listeners["pointerdown"](tapDown);
 const tapMove = { clientX: 102, clientY: 101, preventDefault() { this._pd = true; } };
 docListeners["pointermove"](tapMove);
@@ -66,7 +66,7 @@ if (tapEl.dispatched) {
 // A real drag: movement past the threshold must still claim the gesture.
 const dragEl = new FakeEl();
 attachTouchDrag(dragEl, "task-drag");
-dragEl.listeners["pointerdown"]({ pointerType: "touch", clientX: 100, clientY: 100, preventDefault() {} });
+dragEl.listeners["pointerdown"]({ target: dragEl, pointerType: "touch", clientX: 100, clientY: 100, preventDefault() {} });
 let dragClaimed = false;
 docListeners["pointermove"]({ clientX: 140, clientY: 140, preventDefault() { dragClaimed = true; } });
 if (!dragClaimed) {

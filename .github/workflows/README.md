@@ -932,3 +932,12 @@ coverage:
 - The `push: tags` / `release: published` triggers (`live-providers`,
   `deploy-site` Vercel job) do not fire for tags and
   releases that automation creates with `GITHUB_TOKEN`.
+### Offline Nix documentation input
+
+The Dashboard accepts `--documentation <prepared-export>` when the caller already
+built the static docs. It copies that immutable tree into the product and records
+its content hash; the default developer build still prepares and compiles docs.
+Nix builds the export from `apps/docs/package-lock.json` in its own derivation,
+fetches its npm cache by `nix/documentation-deps-hash`, and installs offline.
+Use `nix build .#web.documentation` to verify that input independently. A docs npm
+lock change also requires refreshing this fixed-output hash.

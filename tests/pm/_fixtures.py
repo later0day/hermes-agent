@@ -171,7 +171,7 @@ def seed_warm_pm(home: Path, repo: Path) -> None:
 
     source_venv = Path(sys.prefix)
     source_generation = source_venv.parent
-    assert source_generation.parent.name == "test-environment", source_generation
+    assert source_generation / "venv" == source_venv, source_generation
     state = home / "installs" / install_key(repo)
     app_generation = state / "environments" / "e2e"
     _copy_tree(source_generation, app_generation)

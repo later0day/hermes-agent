@@ -1152,7 +1152,7 @@ class SessionAuthority:
             session_queue_hold.retire(self, request.ref, request.request_id, stops=stops)
             return self._wake_full_fifo(request.ref, exc)
         # A media capture copies and fsyncs files, a refused one collects them: keep both off the store pool.
-        hop = None if attachments is not None else store.aio.call
+        hop = asyncio.to_thread if attachments is not None else store.aio.call
         return await tracked_write(self, admit, then=admitted, ordered=True, runner=hop,
                                    after=partial(self._schedule_admitted, request.ref), refused=refused)
 
