@@ -65,7 +65,7 @@ async def test_profile_details_includes_bindings_kanban_cron_and_health(isolated
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_connect as kbc
     from hermes_cli import web_server_cron
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     await profile_routes.set_source_binding(
         web_models.SourceBindingUpdate(
@@ -145,7 +145,7 @@ def test_profile_details_memory_preview_fails_closed(
     from agent import redact
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     original = "private-memory-preview-must-not-escape"
     memory_dir = isolated_dashboard_profiles["worker_alpha"] / "memories"
@@ -171,7 +171,7 @@ def test_profile_details_memory_preview_fails_closed(
 
 @pytest.mark.asyncio
 async def test_profile_details_redacts_binding_webhook_secrets(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     store = SourceAgentBindingStore()
     try:
@@ -219,7 +219,7 @@ async def test_profile_details_redacts_binding_webhook_secrets(isolated_dashboar
 
 @pytest.mark.asyncio
 async def test_profile_list_includes_agent_id_and_binding_count(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     await profile_routes.set_source_binding(
         web_models.SourceBindingUpdate(
@@ -246,7 +246,7 @@ async def test_profile_list_includes_agent_id_and_binding_count(isolated_dashboa
 
 @pytest.mark.asyncio
 async def test_profile_details_tolerates_invalid_profile_config(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     (worker_home / "config.yaml").write_text(
@@ -264,7 +264,7 @@ async def test_profile_details_tolerates_invalid_profile_config(isolated_dashboa
 
 @pytest.mark.asyncio
 async def test_profile_health_ignores_resolved_config_parse_warning(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     logs_dir = worker_home / "logs"
@@ -295,7 +295,7 @@ async def test_dashboard_profile_clone_copies_config_env_and_skills(
     monkeypatch,
 ):
     from hermes_cli import profiles
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     default_home = isolated_dashboard_profiles["default"]
     (default_home / ".env").write_text("DASHSCOPE_API_KEY=secret\n", encoding="utf-8")
@@ -321,7 +321,7 @@ async def test_dashboard_profile_clone_from_template_copies_identity_env_and_ski
     monkeypatch,
 ):
     from hermes_cli import profiles
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     default_home = isolated_dashboard_profiles["default"]
     source_home = isolated_dashboard_profiles["worker_alpha"]
@@ -347,7 +347,7 @@ async def test_dashboard_profile_clone_from_template_copies_identity_env_and_ski
 
 @pytest.mark.asyncio
 async def test_profile_template_endpoint_updates_metadata(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     result = await profile_routes.set_profile_template(
         "worker_alpha",
@@ -361,7 +361,7 @@ async def test_profile_template_endpoint_updates_metadata(isolated_dashboard_pro
 
 @pytest.mark.asyncio
 async def test_copy_profile_skills_from_default(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     default_home = isolated_dashboard_profiles["default"]
     (default_home / "skills" / "default_demo").mkdir(parents=True)
@@ -384,7 +384,7 @@ async def test_copy_profile_skills_from_default(isolated_dashboard_profiles):
 
 @pytest.mark.asyncio
 async def test_copy_selected_profile_skills_from_default(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     default_home = isolated_dashboard_profiles["default"]
     for skill in ("apple/notes", "devops/kanban-worker", "research/arxiv"):
@@ -421,7 +421,7 @@ async def test_copy_selected_profile_skill_rejects_path_traversal(isolated_dashb
 
 @pytest.mark.asyncio
 async def test_delete_profile_skill_removes_only_target_skill(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     for skill in ("apple/notes", "apple/reminders"):
@@ -463,7 +463,7 @@ async def test_profile_memory_file_api_reads_writes_and_audits(
     monkeypatch,
 ):
     from gateway import agent_audit
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     audit_path = isolated_dashboard_profiles["default"] / "gateway_agent_audit.jsonl"
     monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
@@ -491,7 +491,7 @@ async def test_profile_memory_file_api_reads_writes_and_audits(
 
 @pytest.mark.asyncio
 async def test_profile_memory_file_api_rejects_unmanaged_files(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     with pytest.raises(Exception) as traversal_exc:
         await profile_routes.get_profile_memory("worker_alpha", "../config.yaml")
@@ -564,7 +564,7 @@ async def test_profile_skill_manifest_api_rejects_default_and_path_traversal(
 @pytest.mark.asyncio
 async def test_profile_describe_endpoint_reuses_profile_describer(isolated_dashboard_profiles, monkeypatch):
     from hermes_cli import profile_describer
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     observed = {}
 
@@ -597,7 +597,7 @@ async def test_profile_describe_endpoint_reuses_profile_describer(isolated_dashb
 @pytest.mark.asyncio
 async def test_agent_audit_endpoint_filters_profile(isolated_dashboard_profiles, monkeypatch):
     from gateway import agent_audit
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     audit_path = isolated_dashboard_profiles["default"] / "gateway_agent_audit.jsonl"
     monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
@@ -628,7 +628,7 @@ async def test_agent_audit_endpoint_filters_profile(isolated_dashboard_profiles,
 @pytest.mark.asyncio
 async def test_agent_audit_endpoint_supports_offset_and_scan_cap(isolated_dashboard_profiles, monkeypatch):
     from gateway import agent_audit
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     audit_path = isolated_dashboard_profiles["default"] / "gateway_agent_audit.jsonl"
     monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
@@ -656,7 +656,7 @@ async def test_agent_audit_endpoint_supports_offset_and_scan_cap(isolated_dashbo
 @pytest.mark.asyncio
 async def test_profile_template_toggle_writes_audit(isolated_dashboard_profiles, monkeypatch):
     from gateway import agent_audit
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     audit_path = isolated_dashboard_profiles["default"] / "gateway_agent_audit.jsonl"
     monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
@@ -691,7 +691,7 @@ async def test_profile_metadata_endpoint_updates_description_and_template(
 ):
     from gateway import agent_audit
     from hermes_cli import profiles
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     audit_path = isolated_dashboard_profiles["default"] / "gateway_agent_audit.jsonl"
     monkeypatch.setattr(agent_audit, "DEFAULT_AGENT_AUDIT_LOG", audit_path)
@@ -726,7 +726,7 @@ async def test_profile_metadata_endpoint_updates_description_and_template(
 
 @pytest.mark.asyncio
 async def test_profile_health_ignores_title_generation_warning(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     logs_dir = worker_home / "logs"
@@ -747,7 +747,7 @@ async def test_profile_health_ignores_title_generation_warning(isolated_dashboar
 
 @pytest.mark.asyncio
 async def test_profile_health_ignores_deleted_scratch_cwd_traceback(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     logs_dir = worker_home / "logs"
@@ -774,7 +774,7 @@ async def test_profile_health_ignores_deleted_scratch_cwd_traceback(isolated_das
 async def test_default_profile_health_ignores_gateway_transport_noise(
     isolated_dashboard_profiles,
 ):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     default_home = isolated_dashboard_profiles["default"]
     logs_dir = default_home / "logs"
@@ -802,7 +802,7 @@ async def test_default_profile_health_ignores_gateway_transport_noise(
 async def test_named_profile_health_ignores_global_gateway_transport_noise(
     isolated_dashboard_profiles,
 ):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     logs_dir = worker_home / "logs"
@@ -822,7 +822,7 @@ async def test_named_profile_health_ignores_global_gateway_transport_noise(
 
 @pytest.mark.asyncio
 async def test_profile_health_keeps_real_error_before_title_warning(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     logs_dir = worker_home / "logs"
@@ -844,7 +844,7 @@ async def test_profile_health_keeps_real_error_before_title_warning(isolated_das
 
 @pytest.mark.asyncio
 async def test_profile_health_surfaces_warning_without_marking_unhealthy(isolated_dashboard_profiles):
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     worker_home = isolated_dashboard_profiles["worker_alpha"]
     logs_dir = worker_home / "logs"
@@ -865,7 +865,7 @@ async def test_profile_health_surfaces_warning_without_marking_unhealthy(isolate
 async def test_profile_model_endpoint_updates_profile_config(isolated_dashboard_profiles, monkeypatch):
     from hermes_cli import model_assignment
     from hermes_cli.model_switch import ModelSwitchResult
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     monkeypatch.setattr(
         model_assignment,
@@ -894,7 +894,7 @@ async def test_source_binding_api_and_session_annotation(isolated_dashboard_prof
     import hermes_state
     from fastapi.testclient import TestClient
     from hermes_cli import web_server
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     monkeypatch.setattr(
         hermes_state,
@@ -945,7 +945,7 @@ async def test_source_binding_task_endpoint_creates_kanban_task_and_subscription
     from hermes_cli import kanban_db as kb
     from hermes_cli import kanban_db_connect as kbc
     from hermes_cli import kanban_db_notify as kbn
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     source_key = "source:dingtalk:group:chat1:user1"
     store = SourceAgentBindingStore()
@@ -1009,7 +1009,7 @@ async def test_dashboard_delete_profile_removes_source_bindings_and_audits(
     from hermes_cli import profiles as profiles_mod
     from hermes_cli import web_server_cron
     from hermes_cli.web_routers import cron as cron_routes
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     monkeypatch.setattr(profiles_mod, "_cleanup_gateway_service", lambda *args, **kwargs: None)
     sent_notifications = []
@@ -1085,7 +1085,7 @@ async def test_dashboard_delete_profile_notification_failure_does_not_block(
 ):
     from gateway import agent_audit, source_agent_binding
     from hermes_cli import profiles as profiles_mod
-    from hermes_cli.web_routers import profiles as profile_routes
+    from hermes_cli.web_routers.profiles import routes as profile_routes
 
     monkeypatch.setattr(profiles_mod, "_cleanup_gateway_service", lambda *args, **kwargs: None)
 

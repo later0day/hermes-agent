@@ -72,7 +72,7 @@ def test_workspace_picker_hands_the_repo_helper_a_reader(monkeypatch, connects, 
 
 
 def test_profile_project_tree_hands_the_builder_a_reader(monkeypatch, connects, seen):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
 
     monkeypatch.setattr(profiles_routes, "_SIDEBAR_CACHE_TTL_SECONDS", 0.0)
     path = _store()

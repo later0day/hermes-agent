@@ -258,7 +258,7 @@ def test_every_surface_has_both_opt_outs(launch, monkeypatch):
     import asyncio
     from hermes_cli import profile_cmd
     from hermes_cli.web_models import ProfileCreate
-    from hermes_cli.web_routers.profiles import create_profile_endpoint
+    from hermes_cli.web_routers.profiles.routes import create_profile_endpoint
     from tui_gateway import server
     seen = []
     real = profile_provision.provision_profile

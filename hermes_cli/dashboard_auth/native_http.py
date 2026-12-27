@@ -111,7 +111,7 @@ async def _check_profile_scope(request, profile_id):
                 raise PermissionError('profile_scope_mismatch')
 
 
-# ``/api/profiles/<suffix>`` collection routes, by method (hermes_cli/web_routers/profiles.py). Every
+# ``/api/profiles/<suffix>`` collection routes, by method (hermes_cli/web_routers/profiles/routes.py). Every
 # other method on these paths is the per-profile ``/api/profiles/{name}`` route of a profile NAMED
 # ``active``/``import``/``sessions``/…: valid profile names (PROFILE_ID_RE, not reserved).
 # Desktop mirror: apps/desktop/electron/profile-routes.ts.

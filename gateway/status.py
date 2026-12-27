@@ -28,6 +28,7 @@ from gateway.status_launcher import resolve_cli_launcher_names
 from hermes_constants import _get_platform_default_hermes_home, get_hermes_home, get_process_hermes_home, profile_layout_name
 from hermes_cli._subprocess_compat import pid_exists_stdlib, process_start_time_stdlib
 from gateway.status_lock_dir import unusable_lock_dir, unusable_lock_dir_recovered
+from gateway.status_pid_records import own_start_time
 from gateway.status_taskkill import taskkill_tree
 from gateway.status_pid_records import (
     _pid_from_record, _read_json_file, _record_argv, _record_matches_current_process,
@@ -761,7 +762,7 @@ def _build_pid_record() -> dict:
     from process_identity import pid_namespace_id  # ``pid`` is relative to its PID namespace (#123081)
     record = {
         "pid": os.getpid(), "kind": _GATEWAY_KIND, "argv": _record_argv(),
-        "start_time": _get_process_start_time(os.getpid()),
+        "start_time": own_start_time(_get_process_start_time),
         # Scoped locks are machine-global; the owner's home lets a cross-profile
         # --replace place its takeover marker where the target will read it.
         "hermes_home": str(_canonical_hermes_home(_get_process_hermes_home())), "pidns": pid_namespace_id(),
@@ -1123,8 +1124,7 @@ def _prepare_runtime_status_update(
                 ("listener_base", listener_base, None),
             ))
             platform_payload.update(
-                updated_at=_utc_now_iso(), writer_pid=current_record["pid"],
-                writer_start_time=current_record["start_time"])
+                updated_at=_utc_now_iso(), writer_pid=current_record["pid"], writer_start_time=current_record["start_time"])
             payload["platforms"][platform] = platform_payload
         _runtime_status_state = payload
         return path, payload, previous_payload

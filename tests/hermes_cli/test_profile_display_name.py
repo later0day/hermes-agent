@@ -59,7 +59,7 @@ class TestMetaAndValidation:
             "ui_meta:\n  hermes-bots:\n    title: JordyV\n", encoding="utf-8")
         assert read_profile_meta(profile_env)["bot_title"] == "JordyV"
         # The web/Desktop roster carries it through the same dict the chips read.
-        from hermes_cli.web_routers.profiles import _profile_to_dict
+        from hermes_cli.web_routers.profiles.routes import _profile_to_dict
         assert _profile_to_dict(list_profiles()[0])["bot_title"] == "JordyV"
 
     def test_bot_title_never_raises_on_malformed_shapes(self, profile_env):
@@ -80,7 +80,7 @@ class TestMetaAndValidation:
         from hermes_cli.web_server_profiles import _fallback_profile_dicts
         expected = {"hermes-bots": {"title": "Builder", "sectionId": "jm", "sectionName": "JM",
                                     "created": "2026-11-12"}}
-        import hermes_cli.web_routers.profiles as router  # the normal path, not the fallback
+        import hermes_cli.web_routers.profiles.routes as router  # the normal path, not the fallback
         monkeypatch.setattr(router, "_fallback_profile_dicts", lambda _mod: pytest.fail("fallback served"))
         assert _get_api_profiles(profile_env, monkeypatch)[0]["ui_meta"] == expected
         assert _fallback_profile_dicts(profiles)[0]["ui_meta"] == expected

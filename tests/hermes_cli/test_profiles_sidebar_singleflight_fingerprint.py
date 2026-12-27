@@ -24,7 +24,7 @@ from tests.waiting import wait_until
 @pytest.fixture
 def profiles_on_disk(tmp_path, monkeypatch, _isolate_hermes_home):
     from hermes_cli import profiles
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
     from hermes_constants import get_hermes_home
 
     default_home = get_hermes_home()
@@ -131,7 +131,7 @@ def _wait_all_in_wrapper(worker_tids: set[int], wrapper: FunctionType) -> None:
 def test_sidebar_sessions_invalidates_immediately_on_branch_and_rename(
     client, profiles_on_disk, monkeypatch
 ):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
 
     default_home = profiles_on_disk["default"]
     _seed_session(default_home, "parent-1", title="parent")
@@ -184,7 +184,7 @@ def test_sidebar_sessions_invalidates_immediately_on_branch_and_rename(
 def test_sidebar_sessions_invalidates_with_live_open_writer(
     client, profiles_on_disk, monkeypatch
 ):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
     from persistence_assembly import open_persistence, profile_scope
     from tests.fixtures.storage_seed import seed_messages, seed_session
 
@@ -247,7 +247,7 @@ def test_sidebar_sessions_invalidates_with_live_open_writer(
 def test_sidebar_sessions_respects_profile_scope_roster_and_config_changes(
     client, profiles_on_disk, monkeypatch
 ):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
 
     default_home = profiles_on_disk["default"]
     worker_home = profiles_on_disk["worker"]
@@ -389,7 +389,7 @@ def test_sidebar_sessions_invalidates_when_storage_corrupt_latch_flips(client, p
 def test_projects_tree_invalidates_immediately_on_projects_and_state_mutations(
     client, profiles_on_disk, tmp_path, monkeypatch
 ):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
 
     default_home = profiles_on_disk["default"]
     worker_home = profiles_on_disk["worker"]
@@ -446,7 +446,7 @@ def test_projects_tree_invalidates_immediately_on_projects_and_state_mutations(
 def test_sidebar_singleflight_coalesces_concurrent_requests_and_catches_mid_flight_writes(
     profiles_on_disk, monkeypatch
 ):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
 
     default_home = profiles_on_disk["default"]
     _seed_session(default_home, "parent-concurrent")
@@ -532,7 +532,7 @@ def test_sidebar_singleflight_coalesces_concurrent_requests_and_catches_mid_flig
 def test_projects_tree_coalesces_concurrent_requests_and_returns_copies(
     profiles_on_disk, tmp_path, monkeypatch
 ):
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
 
     default_home = profiles_on_disk["default"]
     repo_dir = tmp_path / "repos" / "concurrent"

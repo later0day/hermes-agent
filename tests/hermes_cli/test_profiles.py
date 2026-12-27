@@ -872,7 +872,7 @@ class TestListProfiles:
         # ``@<profile>`` completion must be just as walk-free: same spy, still one background walk.
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from hermes_cli.web_routers import profiles as profiles_router
+        from hermes_cli.web_routers.profiles import routes as profiles_router
         from tui_gateway import methods_complete
         app = FastAPI()
         app.include_router(profiles_router.router)

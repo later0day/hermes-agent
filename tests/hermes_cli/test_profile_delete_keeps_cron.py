@@ -20,7 +20,7 @@ def test_refused_delete_keeps_the_profiles_cron_jobs(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(home))
 
     import hermes_cli.web_server
-    from hermes_cli.web_routers.profiles import delete_profile_endpoint
+    from hermes_cli.web_routers.profiles.routes import delete_profile_endpoint
     from hermes_cli.web_server_cron import _call_cron_for_profile
 
     _call_cron_for_profile("default", "create_job", prompt="keep me", schedule="every 1h", name="precious")

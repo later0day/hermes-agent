@@ -173,7 +173,7 @@ class TestProfilesSessionsSidebarEtag(_ProfilesEtagBase):
     def _isolate_sidebar_caches(self, monkeypatch):
         # Pin the cache TTL and drop the per-profile scan cache so no earlier test (in this
         # file or a neighbor sharing the process) can decide what this test's scans see.
-        from hermes_cli.web_routers import profiles
+        from hermes_cli.web_routers.profiles import routes as profiles
 
         monkeypatch.setattr(profiles, "_SIDEBAR_CACHE_TTL_SECONDS", 5.0)
         profiles._sidebar_profile_cache_clear()
@@ -183,7 +183,7 @@ class TestProfilesSessionsSidebarEtag(_ProfilesEtagBase):
     def _no_cache(self, monkeypatch):
         # The 5s singleflight TTL would serve the pre-change payload; zero it so
         # the payload-change contract is measured against fresh scans.
-        from hermes_cli.web_routers import profiles
+        from hermes_cli.web_routers.profiles import routes as profiles
 
         monkeypatch.setattr(profiles, "_SIDEBAR_CACHE_TTL_SECONDS", 0)
 
@@ -232,7 +232,7 @@ class TestProfilesSessionsSidebarEtag(_ProfilesEtagBase):
         # conditional treatment. A 304 off the cached payload is the whole point
         # (no re-scan, zero bytes); a cache that ignores the validator serves a
         # full 200 body where the contract says 304.
-        from hermes_cli.web_routers import profiles
+        from hermes_cli.web_routers.profiles import routes as profiles
 
         self._seed("p-cache-1")
         calls = []
@@ -269,7 +269,7 @@ class TestProfilesProjectsTreeEtag(_ProfilesEtagBase):
 
     @pytest.fixture(autouse=True)
     def _isolate_sidebar_caches(self, monkeypatch):
-        from hermes_cli.web_routers import profiles
+        from hermes_cli.web_routers.profiles import routes as profiles
 
         monkeypatch.setattr(profiles, "_SIDEBAR_CACHE_TTL_SECONDS", 5.0)
         profiles._sidebar_profile_cache_clear()
@@ -277,7 +277,7 @@ class TestProfilesProjectsTreeEtag(_ProfilesEtagBase):
         profiles._sidebar_profile_cache_clear()
 
     def test_stale_etag_after_a_new_session_answers_200_with_the_new_body(self, monkeypatch):
-        from hermes_cli.web_routers import profiles
+        from hermes_cli.web_routers.profiles import routes as profiles
 
         monkeypatch.setattr(profiles, "_SIDEBAR_CACHE_TTL_SECONDS", 0)
         self._seed("p-tree-1")
@@ -290,7 +290,7 @@ class TestProfilesProjectsTreeEtag(_ProfilesEtagBase):
         assert changed.headers["etag"] != old
 
     def test_in_process_call_still_returns_plain_dict(self):
-        from hermes_cli.web_routers.profiles import get_profiles_projects_tree
+        from hermes_cli.web_routers.profiles.routes import get_profiles_projects_tree
 
         result = get_profiles_projects_tree()
         assert isinstance(result, dict)

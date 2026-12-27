@@ -25,7 +25,7 @@ async def test_profiles_burst_leaves_threadpool_status_responsive(monkeypatch):
     import httpx
     from fastapi import FastAPI
     from hermes_cli import profiles as profiles_mod
-    from hermes_cli.web_routers import profiles
+    from hermes_cli.web_routers.profiles import routes as profiles
     from starlette.concurrency import run_in_threadpool
     release = threading.Event()
     calls = []

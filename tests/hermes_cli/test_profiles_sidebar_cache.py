@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from hermes_cli.web_routers import profiles
+from hermes_cli.web_routers.profiles import routes as profiles
 
 
 class SidebarCacheTests(unittest.TestCase):

@@ -232,7 +232,7 @@ def test_worktree_sweep_reads_the_pins_of_a_marked_profile(root, tmp_path):
 def test_dashboard_refuses_requests_scoped_to_a_marked_profile(root):
     from fastapi import HTTPException
     from hermes_cli import web_server_cron
-    from hermes_cli.web_routers import profiles as profiles_router
+    from hermes_cli.web_routers.profiles import routes as profiles_router
 
     pre.mark_profile_run_elsewhere("ops", "sandbox-plugin")
     assert "ops" not in _names(profiles_router._profile_targets("test"))

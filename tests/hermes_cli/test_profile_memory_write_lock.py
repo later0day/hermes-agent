@@ -16,7 +16,7 @@ def test_dashboard_memory_save_happens_inside_the_memory_lock(tmp_path, monkeypa
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("HERMES_HOME", str(home))
     import hermes_cli.web_server
-    from hermes_cli.web_routers.profiles import ProfileMemoryUpdate, update_profile_memory
+    from hermes_cli.web_routers.profiles.routes import ProfileMemoryUpdate, update_profile_memory
 
     held = []
     real_lock = MemoryStore._file_lock

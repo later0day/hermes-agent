@@ -156,7 +156,8 @@ class TestProfileScopedSkills:
 class TestProfileSkillRoutes:
     def test_registered_order_and_endpoints(self, client):
         from fastapi.routing import APIRoute
-        from hermes_cli.web_routers import profiles as profile_routes, skills as skill_routes
+        from hermes_cli.web_routers.profiles import routes as profile_routes
+        from hermes_cli.web_routers import skills as skill_routes
 
         expected = [
             ("GET", "/api/profiles/{name}/skills", skill_routes.get_profile_skills),

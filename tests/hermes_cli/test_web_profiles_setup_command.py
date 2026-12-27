@@ -32,7 +32,7 @@ def test_setup_command_rejects_name_with_trailing_newline(client):
 
 
 def test_open_terminal_never_spawns_a_command_with_a_newline(client, monkeypatch):
-    from hermes_cli.web_routers import profiles as router_mod
+    from hermes_cli.web_routers.profiles import routes as router_mod
 
     spawned = []
     monkeypatch.setattr(router_mod.subprocess, "Popen", lambda args, *a, **k: spawned.append(args))

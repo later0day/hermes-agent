@@ -17,7 +17,7 @@ def test_usage_matches_the_memory_tool_and_the_profiles_own_limits(tmp_path, mon
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("HERMES_HOME", str(home))
     import hermes_cli.web_server  # router imports resolve through the app module
-    from hermes_cli.web_routers.profiles import get_profile_memory
+    from hermes_cli.web_routers.profiles.routes import get_profile_memory
 
     memory = asyncio.run(get_profile_memory("default", "MEMORY.md"))
     user = asyncio.run(get_profile_memory("default", "USER.md"))

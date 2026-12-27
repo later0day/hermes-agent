@@ -197,7 +197,7 @@ def own_store_client(monkeypatch, _isolate_hermes_home):
         from starlette.testclient import TestClient
     except ImportError:
         pytest.skip("fastapi/starlette not installed")
-    from hermes_cli.web_routers import profiles as profiles_routes
+    from hermes_cli.web_routers.profiles import routes as profiles_routes
     from hermes_cli.web_server import _SESSION_HEADER_NAME, _SESSION_TOKEN, app
     from hermes_constants import get_hermes_home
 
