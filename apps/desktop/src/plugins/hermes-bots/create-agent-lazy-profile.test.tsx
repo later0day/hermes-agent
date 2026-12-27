@@ -48,7 +48,11 @@ describe('materializing the draft profile', () => {
       name: profileName
     })
     expect(mocks.saveBotMeta).toHaveBeenCalledWith(profileName, expect.objectContaining({ title: enteredName }))
-    await waitFor(() => expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: profileName }), { kickoff: true }))
+    await waitFor(() =>
+      expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: profileName }), {
+        kickoff: true
+      })
+    )
   })
 
   // Teknium's ruling: nothing is written until Create. Opening Capabilities
@@ -228,7 +232,10 @@ describe('materializing the draft profile', () => {
     fireEvent.click(screen.getByRole('button', { name: translateBots('editor.createBot') }))
 
     await waitFor(() =>
-      expect(mocks.request).toHaveBeenCalledWith('profiles.configure', expect.objectContaining({ disabled_skills: ['arxiv'] }))
+      expect(mocks.request).toHaveBeenCalledWith(
+        'profiles.configure',
+        expect.objectContaining({ disabled_skills: ['arxiv'] })
+      )
     )
   })
 
@@ -264,7 +271,11 @@ describe('leftover prefs under the new bot name', () => {
     await renderDialog(true)
     fireEvent.click(screen.getByRole('button', { name: translateBots('editor.createBot') }))
 
-    await waitFor(() => expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'inbox-triage' }), { kickoff: true }))
+    await waitFor(() =>
+      expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'inbox-triage' }), {
+        kickoff: true
+      })
+    )
     expect(mocks.dropLeftoverProfilePrefs.mock.calls).toEqual([['inbox-triage', null]])
   })
 
@@ -381,7 +392,11 @@ describe('provider readiness before the intro turn', () => {
     await renderDialog(true, onConfigureModel)
     fireEvent.click(screen.getByRole('button', { name: translateBots('editor.createBot') }))
 
-    await waitFor(() => expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'inbox-triage' }), { kickoff: false }))
+    await waitFor(() =>
+      expect(mocks.createCanonicalChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'inbox-triage' }), {
+        kickoff: false
+      })
+    )
     expect(mocks.request).toHaveBeenCalledWith('setup.runtime_check', { profile: 'inbox-triage' })
     expect(createCalls()).toHaveLength(1)
 
@@ -425,11 +440,7 @@ describe('provider readiness before the intro turn', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Studio' }))
     fireEvent.click(screen.getByRole('button', { name: translateBots('editor.createBot') }))
 
-    await waitFor(() =>
-      expect(mocks.notify).toHaveBeenLastCalledWith(
-        expect.objectContaining({ kind: 'warning' })
-      )
-    )
+    await waitFor(() => expect(mocks.notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'warning' })))
     expect(mocks.requestProfile).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: 'studio' }),
       'setup.runtime_check',
@@ -446,7 +457,9 @@ describe('the clone-from default', () => {
 
     // `labeled()` renders a bare <label>, so the trigger is found by position.
     const cloneFrom = () =>
-      screen.getByText(translateBots('editor.cloneFrom')).parentElement!.querySelector('[role="combobox"]') as HTMLElement
+      screen
+        .getByText(translateBots('editor.cloneFrom'))
+        .parentElement!.querySelector('[role="combobox"]') as HTMLElement
 
     expect(cloneFrom().textContent).toBe('default')
 

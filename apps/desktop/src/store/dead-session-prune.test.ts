@@ -90,7 +90,9 @@ describe('__runDeadSessionPrunePass', () => {
 
     expect($pinnedSessionIds.get()).toEqual(['refused-pin'])
 
-    getSessionMock.mockRejectedValue(new JsonRpcGatewayError('not_found', { code: 4001, data: { reason: 'not_found' } }))
+    getSessionMock.mockRejectedValue(
+      new JsonRpcGatewayError('not_found', { code: 4001, data: { reason: 'not_found' } })
+    )
     await __runDeadSessionPrunePass()
 
     expect($pinnedSessionIds.get()).toEqual([])
@@ -358,7 +360,9 @@ describe('watchDeadSessionPrune', () => {
       vi.advanceTimersByTime(1_000)
       $sessions.set([row('a'), row('b')])
       // jsdom schedules its own zero-delay storage-event timers; only the prune delays are this contract.
-      const pruneDelays = setTimeoutSpy.mock.calls.map(([, delay]) => delay).filter(delay => delay === 2_000 || delay === 5_000)
+      const pruneDelays = setTimeoutSpy.mock.calls
+        .map(([, delay]) => delay)
+        .filter(delay => delay === 2_000 || delay === 5_000)
       expect(pruneDelays).toEqual([2_000])
 
       vi.advanceTimersByTime(1_000)

@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { retireResumedSessionTile } from './resume-tile'
 
 const { tiles, closeSessionTile } = vi.hoisted(() => ({
-  tiles: { get: vi.fn() }, closeSessionTile: vi.fn()
+  tiles: { get: vi.fn() },
+  closeSessionTile: vi.fn()
 }))
 
 vi.mock('@/store/session-states', () => ({ $sessionTiles: tiles, closeSessionTile }))
