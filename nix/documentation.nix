@@ -32,6 +32,7 @@ stdenv.mkDerivation {
     cp -r ${dependencies} "$TMPDIR/npm-cache"
     chmod -R u+w "$TMPDIR/npm-cache"
     npm ci --offline --ignore-scripts --no-audit --no-fund --cache "$TMPDIR/npm-cache"
+    patchShebangs node_modules
     ${lib.optionalString stdenv.hostPlatform.isLinux "autoPatchelf node_modules"}
     npm run build
     runHook postBuild
