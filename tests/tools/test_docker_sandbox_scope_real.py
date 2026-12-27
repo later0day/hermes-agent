@@ -25,6 +25,8 @@ from hermes_scope import Scope
 from tests.waiting import wait_until
 from terminal_backends import conformance
 from terminal_backends.docker import DockerEnvironment
+from tools import terminal_tool
+from tools.builtin.files import tool as file_tools
 from terminal_backends.hosted_scope import (
     CrossAgentHandleRefused,
     SandboxIdentity,
@@ -194,7 +196,6 @@ def docker_scopes(tmp_path, monkeypatch):
     monkeypatch.setenv("TERMINAL_SANDBOX_DIR", str(tmp_path / "sandboxes"))
 
     import model_tools  # registers the real tools used by conformance
-    from tools import file_tools, terminal_tool
     from terminal_backends import process_registry
 
     reg._reset_for_tests()

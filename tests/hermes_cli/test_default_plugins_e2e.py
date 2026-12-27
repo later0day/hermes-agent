@@ -221,7 +221,7 @@ def _seed_dependency_runtime(home: Path) -> Path:
     from pm.runtime import _inputs
 
     source_generation = Path(sys.prefix).parent
-    assert source_generation.parent.name == "test-environment", source_generation
+    assert source_generation / "venv" == Path(sys.prefix), source_generation
     target_state = home / "installs" / install_key(PROJECT_ROOT)
     target_generation = target_state / "environments" / "e2e"
     _copy_tree(source_generation, target_generation)

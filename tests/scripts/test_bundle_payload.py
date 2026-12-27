@@ -53,14 +53,18 @@ def test_sealed_snapshot_excludes_contributors_tree(tmp_path):
 
 def test_sealed_snapshot_omits_a_runtime_tree_absent_from_the_revision(tmp_path):
     """A historical payload without the WhatsApp bridge still archives successfully."""
-    root = Path(__file__).resolve().parents[2]
-    revision = "f1311ad3dee49216284342333d216ded2459685a"
-    probe = subprocess.run(
-        ["git", "ls-tree", "-d", "--name-only", revision, "--", "scripts/whatsapp-bridge"],
-        cwd=root, check=False, capture_output=True, text=True,
-    )
-    assert probe.returncode == 0, probe.stderr
-    assert probe.stdout == "", "fixture revision unexpectedly contains the WhatsApp bridge"
+    root = tmp_path / "repo"
+    root.mkdir()
+    git = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / "run_agent.py").write_text("VALUE = 1\n", encoding="utf-8")
+    subprocess.run([*git, "add", "."], cwd=root, check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-qm", "Before the runtime bridge"], cwd=root, check=True)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    (root / "scripts/whatsapp-bridge").mkdir(parents=True)
+    (root / "scripts/whatsapp-bridge/bridge.js").write_text("// bridge\n", encoding="utf-8")
+    subprocess.run([*git, "add", "."], cwd=root, check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-qm", "Add the runtime bridge"], cwd=root, check=True)
 
     destination = tmp_path / "agent"
     snapshot(root, revision, destination, exclude=INERT_SNAPSHOT_DIRS)
