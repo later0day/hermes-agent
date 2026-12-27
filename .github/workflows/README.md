@@ -1,6 +1,6 @@
 # GitHub Actions workflows
 
-This directory has 47 workflow files. Most of them are **reusable workflows**
+Most files in this directory are **reusable workflows**
 (`on: workflow_call`). They never start on their own; an entry-point workflow
 calls them. This README covers what starts each workflow, which jobs it skips
 and why, how to run it by hand, and how a regular CI run differs from a
@@ -39,6 +39,7 @@ pull_request / push main
  │                                                   (+ the CI timing report steps)
  ├─ docker.yml   (own run; build/test, push :main on main)
  ├─ nix.yml      (own run; nix flake check)
+ ├─ macos-best-effort.yml (personal fork: independent advisory macOS tests)
  └─ path-filtered: pm-bundle, termux-verify, plugin-catalog-ci, sandbox-image, windows-bundle-sdk,
                     codeql-canaries
 
@@ -164,6 +165,19 @@ repositories. Fork Python jobs use twelve slices with per-file process isolation
 reduce worker counts, and allow longer suite deadlines without removing tests or
 making failures advisory. Upstream retains its six slices.
 
+On `later0day/hermes-agent`, routine CI keeps Linux, both selected Windows
+architectures, lint, JS, Rust and the other existing required checks blocking.
+macOS runs the same native OS tests in the separate **macOS (best effort)**
+workflow on every PR/main push, or by manual dispatch. Its queue cancellation or
+test failure does not change routine CI's verdict; its own result stays visible,
+and a cancelled run means macOS was **not verified**, never that it passed.
+This workflow performs OS tests, not a signed Mac application release build.
+Release CI (`release=true`), the official repository, and other forks still run
+both macOS and Windows inside the required OS workflow. The OS workflow's
+`platform` input defaults to `all`; `macos` and `windows` select one OS. Platform
+selections use distinct concurrency groups so advisory Macs cannot cancel the
+required Windows checks. No other gate or publish condition is relaxed.
+
 This adapts CI execution, not deployment to a fork owner's server. Protected upstream
 Docker publishing, release signing, and docs deployment keep their repository and
 credential gates. Their Blacksmith-only build services are not enabled for forks.
@@ -275,7 +289,7 @@ of every suite that reads it.
 | ↳ `e2e` | | `e2e` lane (release or dispatch) | every PR and every push to `main` |
 | ↳ `e2e-upgrade-plan`, `e2e-upgrade (shard)` | | `e2e_upgrade` lane (release or dispatch) | every PR and every push |
 | OS-specific tests | `tests-os.yml` | `python` or `desktop_updater` or `windows_arm64` or `e2e` or `e2e_upgrade` | none of those |
-| ↳ macOS, Windows x64 | | always inside `tests-os.yml`; the real Windows hand-off tests only with `desktop_updater` | |
+| ↳ macOS, Windows x64 | | both by default; personal fork routine CI selects Windows, with macOS in its separate advisory workflow; Windows hand-off tests only with `desktop_updater` | |
 | ↳ Windows arm64 | | `windows_arm64` lane (path-gated on PRs; always on for push, dispatch, and release) | PRs outside ARM64 paths |
 | ↳ Windows install + update E2E: `Plan Windows install + update journeys`, then one job per journey (a file, or each module-fixture group of a file with several: `scripts/ci/windows_journeys.py`) | `windows-install-update-e2e.yml` | `e2e_upgrade` (release or dispatch) | PRs and pushes |
 | ↳ Windows E2E (real processes) | | `e2e` (release or dispatch) | PRs and pushes |
@@ -893,6 +907,7 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `js-tests.yml` | JS Tests | R | ci |
 | `label-rerun.yml` | Label rerun | PR labeled | none |
 | `lint.yml` | Lint (ruff + ty) | R | ci |
+| `macos-best-effort.yml` | macOS (best effort) | PR, main, dispatch; personal fork only | none |
 | `live-providers.yml` | Live provider canaries | tags `v*`, dispatch | none |
 | `nix.yml` | Nix flake check | PR, main, call | stable |
 | `osv-scanner.yml` | OSV-Scanner | cron Mon 09:00, dispatch | none |

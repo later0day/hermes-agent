@@ -125,7 +125,7 @@ def _inputs_for(called: str, given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | None = None,
-                  event_name: str = "pull_request") -> dict:
+                  event_name: str = "pull_request", repository: str = "") -> dict:
     """Which jobs of ``rel`` run on ``event_name``, recursing into called workflows.
 
     Returns ``{job: {"inputs": ..., "jobs": <child result>}}`` for every job that runs.
@@ -153,7 +153,7 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
             all_ran = all(n in ran for n in needs)
             ctx = {
                 "inputs": inputs,
-                "github": {"event_name": event_name, "ref_type": "branch"},
+                "github": {"event_name": event_name, "ref_type": "branch", "repository": repository},
                 "needs": {n: {"outputs": (ran.get(n) or {}).get("outputs", {}),
                               "result": "success" if n in ran else "skipped"} for n in needs},
                 "__status__": {"always": True, "success": all_ran, "failure": False, "cancelled": False},
@@ -176,7 +176,8 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
                 called = uses[2:]
                 given = {k: gha.render(v, ctx) for k, v in (body.get("with") or {}).items()}
                 entry["inputs"] = _inputs_for(called, given)
-                entry["jobs"] = _run_workflow(called, inputs=entry["inputs"], event_name=event_name)
+                entry["jobs"] = _run_workflow(called, inputs=entry["inputs"], event_name=event_name,
+                                               repository=repository)
             ran[name] = entry
         assert progressed, f"{rel}: unresolvable needs among {pending}"
     return ran
@@ -184,6 +185,42 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
 
 def _ci_run(lanes: dict[str, bool]) -> dict:
     return _run_workflow(".github/workflows/ci.yaml", inputs={}, detect=_detect_outputs(lanes))
+
+
+@pytest.mark.parametrize("repository,release,platforms", [
+    ("later0day/hermes-agent", False, ["windows"]),
+    ("later0day/hermes-agent", True, ["macos", "windows"]),
+    ("NousResearch/hermes-agent", False, ["macos", "windows"]),
+    ("another-owner/hermes-agent", False, ["macos", "windows"]),
+])
+def test_only_personal_fork_routine_ci_moves_macos_out_of_required_jobs(repository, release, platforms):
+    inputs = {"release": release}
+    detect = _detect_outputs(cc.classify([]), event_name="push", inputs=inputs)
+    run = _run_workflow(".github/workflows/ci.yaml", inputs=inputs, detect=detect,
+                        event_name="push", repository=repository)
+    os_tests = run["tests-os"]["jobs"]["os-tests"]
+    assert gha.render(os_tests["body"]["strategy"]["matrix"]["marker"], os_tests["ctx"]) == platforms
+    assert "os-tests-win-arm64" in run["tests-os"]["jobs"]
+    assert "tests-os" in run["all-checks-pass"]["body"]["needs"]
+    assert not run["tests-os"]["body"].get("continue-on-error")
+    assert not os_tests["body"].get("continue-on-error")
+
+
+def test_advisory_macos_reuses_real_tests_without_cancelling_required_windows():
+    run = _run_workflow(".github/workflows/macos-best-effort.yml", inputs={},
+                        repository="later0day/hermes-agent")
+    called = run["macos"]
+    assert set(called["jobs"]) == {"os-tests"}
+    job = called["jobs"]["os-tests"]
+    assert gha.render(job["body"]["strategy"]["matrix"]["marker"], job["ctx"]) == ["macos"]
+    workflow_steps.required(job["body"], {**job["ctx"], "matrix": {"marker": "macos"}})
+    group = _yaml(".github/workflows/tests-os.yml")["concurrency"]["group"]
+    context = {"github": {"ref_type": "branch", "ref": "refs/heads/main"}}
+    mac = gha.render(group, {**context, "inputs": called["inputs"]})
+    windows = gha.render(group, {**context, "inputs": {**called["inputs"], "platform": "windows"}})
+    assert mac != windows
+    assert not _run_workflow(".github/workflows/macos-best-effort.yml", inputs={},
+                             repository="NousResearch/hermes-agent")
 
 
 def _reached(run: dict, *path: str) -> dict | None:
@@ -202,6 +239,8 @@ def _selected_test_files(node: dict, name: str, *, windows_only: bool = False) -
     matrix = body.get("strategy", {}).get("matrix", {})
     if "shard" in matrix:
         cells = [{"shard": s} for s in gha.render(matrix["shard"], ctx)]
+    elif "marker" in matrix:
+        cells = [{"marker": marker} for marker in gha.render(matrix["marker"], ctx)]
     else:
         cells = matrix.get("include", [{}])
     if windows_only:

@@ -17,10 +17,10 @@ from ruamel.yaml import YAML
 
 from hermes_platform.resolver import locate_command
 from scripts.ci import check_ci_budgets
+from tests.ci import _gha_expr as gha
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = ROOT / ".github/workflows/ci.yaml"
-_EXPR_RE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
 # Jobs in ci.yaml / its reusable workflows intentionally exempt from per-lane execution budgets
 # (the aggregator job running the budget check itself, plus heavy conditional/release E2E lanes).
 EXEMPT_CI_JOBS: tuple[str, ...] = (
@@ -202,6 +202,9 @@ def _expand_job_names(job_id: str, job_cfg: dict) -> list[str]:
         axis_values: list[list[str]] = []
         for k in axis_keys:
             raw = matrix[k]
+            # Planner outputs need runtime data; other axes can use their defaults.
+            if isinstance(raw, str) and "needs." not in raw:
+                raw = gha.render(raw, {"inputs": {}, "github": {"repository": "NousResearch/hermes-agent"}})
             axis_values.append([str(v) for v in raw] if isinstance(raw, list) and raw else [f"{k}-1"])
         for prod in itertools.product(*axis_values):
             combos.append(dict(zip(axis_keys, prod, strict=True)))
@@ -211,17 +214,10 @@ def _expand_job_names(job_id: str, job_cfg: dict) -> list[str]:
                 combos.append({str(k): str(v) for k, v in entry.items()})
     if not combos:
         return [template]
-    total = str(len(combos))
     expanded: list[str] = []
     for combo in combos:
-        def _sub(match: re.Match[str], c: dict[str, str] = combo) -> str:
-            expr = match.group(1)
-            if expr == "strategy.job-total":
-                return total
-            if expr.startswith("matrix."):
-                return c.get(expr.removeprefix("matrix."), "sample")
-            return "sample"
-        expanded.append(_EXPR_RE.sub(_sub, template))
+        expanded.append(gha.render(template, {"matrix": combo, "strategy": {"job-total": len(combos)},
+                                              "github": {"repository": "NousResearch/hermes-agent"}}))
     return expanded
 
 

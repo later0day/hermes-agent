@@ -213,6 +213,9 @@ jobs:
     if: needs.detect.outputs.python == 'true' || needs.detect.outputs.desktop_updater == 'true' || needs.detect.outputs.windows_arm64 == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
     uses: ./.github/workflows/tests-os.yml
     with:
+      # Routine checks on this personal fork must not wait for scarce hosted Macs.
+      # macos-best-effort.yml reports Mac results separately; release CI stays strict.
+      platform: ${{ github.repository == 'later0day/hermes-agent' && !inputs.release && 'windows' || 'all' }}
       commit: ${{ inputs.commit }}
       # The Windows lane spawns the real desktop-update hand-off script
       # (tests/test_desktop_update_windows_*.py) only when that surface
@@ -422,6 +425,14 @@ jobs:
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}
     steps:
+      - name: Explain routine macOS coverage
+        if: github.repository == 'later0day/hermes-agent' && !inputs.release
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          macOS runs separately in [macOS (best effort)](https://github.com/later0day/hermes-agent/actions/workflows/macos-best-effort.yml).
+          It does not block routine CI. A queued, cancelled, or failed Mac check is not a macOS pass.
+          Release CI still requires macOS, and every other required check remains blocking.
+          EOF
       # Upstream sparse checkout of the gate's scripts, for the same reason as detect's: the
       # Blacksmith checkout's post step (1-49 s, 9 s mean) ran last and held this check open.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1

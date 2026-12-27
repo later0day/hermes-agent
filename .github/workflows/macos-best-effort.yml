@@ -1,0 +1,25 @@
+name: macOS (best effort)
+
+# A separate workflow preserves the real macOS outcome without making a hosted
+# runner acquisition failure fail this personal fork's routine CI. Release CI
+# still invokes the complete OS workflow and requires macOS to pass.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-best-effort-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Advisory macOS tests
+    if: github.repository == 'later0day/hermes-agent'
+    uses: ./.github/workflows/tests-os.yml
+    with:
+      platform: macos
