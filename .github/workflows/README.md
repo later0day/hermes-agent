@@ -154,8 +154,8 @@ starts no `workflow_run` workflow when it completes. This is why:
 
 ### Runners
 
-The main CI graph, its reusable test workflows, the CI review reporter, catalog approval relays, and standalone
-Docker/Nix checks select runners by repository. `NousResearch/hermes-agent` retains its
+The main CI graph, its reusable test workflows, the CI review reporter, catalog approval relays, the JS autofixer,
+and standalone Docker/Nix checks select runners by repository. `NousResearch/hermes-agent` retains its
 Blacksmith and larger Windows ARM runners. Forks use standard GitHub-hosted
 `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`, and `macos-15`
 runners, with the same OS/architecture. These workflows use the pinned upstream
@@ -942,3 +942,10 @@ Nix builds the export from `apps/docs/package-lock.json` in its own derivation,
 fetches its npm cache by `nix/documentation-deps-hash`, and installs offline.
 Use `nix build .#web.documentation` to verify that input independently. A docs npm
 lock change also requires refreshing this fixed-output hash.
+
+### Read-only formatter verification
+
+`js-autofix.yml` accepts a manual `dry_run=true` input. It runs the normal unprivileged
+formatter job and uploads its patch artifact; the privileged apply job is skipped.
+Push events and manual runs with the default `false` keep the existing auto-fix flow.
+For example: `gh workflow run js-autofix.yml --ref <branch> -f dry_run=true`.
