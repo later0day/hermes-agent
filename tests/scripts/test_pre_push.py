@@ -6,11 +6,13 @@ import io
 import os
 import shutil
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 
 from scripts import pre_push
+from tests.waiting import pid_gone, wait_until
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -53,12 +55,13 @@ def test_timed_out_job_terminates_descendants_holding_output_pipes(tmp_path):
         _, code, output, _ = pre_push._run_job(job)
         child_pid = int(pid_file.read_text())
         assert code == 124 and "terminated check process tree" in output
-        assert not psutil.pid_exists(child_pid) or psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+        wait_until(lambda: pid_gone(child_pid), timeout=2, what="timed-out check descendant to exit")
     finally:
         if child_pid is None and pid_file.exists():
             child_pid = int(pid_file.read_text())
-        if child_pid is not None and psutil.pid_exists(child_pid):
-            psutil.Process(child_pid).kill()
+        if child_pid is not None:
+            with suppress(psutil.NoSuchProcess):
+                psutil.Process(child_pid).kill()
 
 
 def _git(repo: Path, *args: str) -> str:
