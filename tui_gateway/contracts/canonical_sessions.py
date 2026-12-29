@@ -133,7 +133,7 @@ class CanonicalPendingPrompt(Result):
     command: str | None = None
     description: str | None = None
     # The prompt envelope's ``kind`` is approval/clarify; this is the approval card's kind.
-    approval_kind: Literal['command', 'access', 'network', 'schedule', 'schedule_edit'] | None = None
+    approval_kind: Literal['command', 'access', 'network', 'schedule', 'schedule_edit', 'spend'] | None = None
     path: str | None = None
     access: Literal['read', 'read_write'] | None = None
     host: str | None = None
