@@ -764,8 +764,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     [systemDark]
   )
 
-  // The first render already has the page and the seed (the key typed on Settings that opened the
-  // palette): the next letters can arrive before an effect's update would.
+  // Seed the first render: more letters may arrive before an effect can apply Settings' opener.
   const [search, setSearch] = useState(() => $commandPaletteSeed.get() ?? '')
   const [page, setPage] = useState(pendingPage)
   const inputRef = useRef<HTMLInputElement>(null)
