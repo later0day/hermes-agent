@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from agent.codex_runtime import make_codex_app_server_event_bridge
-from agent.context_compressor import ContextCompressor, _is_text_only_content
+from agent.compaction.context_compressor import ContextCompressor
+from agent.compaction.attempt import _is_text_only_content
 from agent.image_replay import replay_recent_images
 from agent.message_sanitization import _messages_carry_images, _strip_images_from_messages
 from agent.model_metadata import _count_image_tokens, _wire_message_shadow

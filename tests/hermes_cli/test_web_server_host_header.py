@@ -446,8 +446,8 @@ def test_every_mounted_plugin_websocket_gets_the_gate(tmp_path, monkeypatch, pat
     assert exc.value.code == 4403
 
 
-def test_docs_page_is_the_spa_and_swagger_has_its_own_route(tmp_path, monkeypatch):
-    """The React router owns /docs; FastAPI's Swagger UI must not intercept it."""
+def test_docs_page_is_the_spa_and_openapi_has_its_own_route(tmp_path, monkeypatch):
+    """The React router owns /docs; the API schema stays on its own route."""
     from fastapi.testclient import TestClient
 
     import hermes_cli.web_server as ws
@@ -468,22 +468,19 @@ def test_docs_page_is_the_spa_and_swagger_has_its_own_route(tmp_path, monkeypatc
     assert "SPA documentation" in frontend.text
     assert 'id="swagger-ui"' not in frontend.text
 
-    swagger = client.get("/api-docs", headers=headers)
-    assert swagger.status_code == 200
-    assert 'id="swagger-ui"' in swagger.text
-    redoc = client.get("/redoc", headers=headers)
-    assert redoc.status_code == 200
-    assert "<redoc" in redoc.text
-    assert "redoc.standalone.js" in redoc.text
+    schema = client.get("/api/openapi.json", headers=headers)
+    assert schema.status_code == 200
+    assert schema.json()["openapi"].startswith("3.")
+    assert ws.app.docs_url is None
+    assert ws.app.redoc_url is None
+
 
 
 @pytest.mark.parametrize("path", [
     "/",                    # index.html / the headless page: carries the session token
     "/api/files/download",  # the ?token= route: serves files under $HOME
     "/api/status",          # hermes_home / config_path / env_path
-    "/openapi.json",        # the full route map
-    "/api-docs",
-    "/redoc",
+    "/api/openapi.json",    # the full route map
 ])
 def test_token_page_and_route_map_are_not_cors_readable_from_another_local_port(monkeypatch, path):
     """Every unauthenticated or query-token surface a page on another local port could use to take

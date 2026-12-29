@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { frontendArgs, isMain, productOutput, repoRoot, withProduct, workspaceTool } from './frontend-common.mjs'
+import { frontendArgs, isMain, precompress, productOutput, repoRoot, withProduct, workspaceTool } from './frontend-common.mjs'
 import { recordProduct, buildInputs } from './freshness.mjs'
 
 // --- Bounded build (#63338) -------------------------------------------------
@@ -198,6 +198,7 @@ export async function buildWeb(options) {
     if (!existsSync(path.join(product, 'index.html'))) throw new Error('Web build did not produce index.html')
     if (prepared.documentation) cpSync(prepared.documentation, path.join(product, 'documentation'), { recursive: true })
     else await exportDocumentation(docs, product)
+    await precompress(product)
     recordProduct({ source, product: 'web', out: product, inputs })
   }, { source })
   return { out, index: path.join(out, 'index.html') }

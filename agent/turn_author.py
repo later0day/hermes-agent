@@ -106,3 +106,15 @@ def a2a_key(author: Optional[dict[str, Any]]) -> Optional[str]:
     if not isinstance(author, dict) or not author.get("is_bot") or not author.get("id"):
         return None
     return f"a2a:{author['id']}"
+
+
+def hook_sender_id(agent: Any, *, opener: bool = False) -> str:
+    """The messaging user hooks report for ``agent``'s turn, ``""`` for nobody. A delegated child reports the sender
+    pinned at spawn, never the live turn its context was copied from. A gateway turn reports its live requester: the
+    route's user may be empty (Telegram observe mode) or someone who did not ask. Else the agent's own user."""
+    pinned = getattr(agent, "_inherited_sender_id", None)
+    if pinned is not None:
+        return pinned
+    from gateway.session_context import turn_requester  # health: allow PLC0415 -- agent code loads without a gateway
+    asked = turn_requester(opener=opener)  # opener: ``pre_llm_call`` hands over that person's message
+    return (getattr(agent, "_user_id", "") or "") if asked is None else asked or ""

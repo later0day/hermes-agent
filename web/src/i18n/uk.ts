@@ -217,7 +217,6 @@ export const uk: Translations = {
 
   models: {
     modelsUsed: "Використано моделей",
-    estimatedCost: "Орієнт. вартість",
     tokens: "токени",
     sessions: "сесії",
     avgPerSession: "сер./сесію",
@@ -1131,6 +1130,12 @@ export const uk: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `Попередній вхід у ${name} досі використовується.`,
+    keep: "Залишити",
+    signOut: "Вийти",
+    signedOut: (name: string) => `Виконано вихід із ${name}.`,
   },
   channelsCatalog: {
     title: "Доступно для встановлення",

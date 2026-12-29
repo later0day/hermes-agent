@@ -1,9 +1,11 @@
 """Stable attachment payloads and read-only facts for task presentation."""
 
+from dataclasses import asdict
 import json
 import sqlite3
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Optional
+from hermes_cli import kanban_db
 
 
 def cap_text(value: str | None, limit: int) -> str:
@@ -62,3 +64,34 @@ def task_facts(conn: sqlite3.Connection, task_ids: Sequence[str]) -> dict[str, d
     ))
     return {task_id: {"current_run_source_status": sources.get(task_id),
                       "pending_dependency_count": pending.get(task_id, 0)} for task_id in task_ids}
+
+
+# What a board card draws. Everything else about a task comes from ``GET /tasks/{id}``.
+_COMPACT_CARD_FIELDS = (
+    "id", "title", "status", "assignee", "priority", "tenant", "created_at", "started_at", "last_heartbeat_at",
+    "block_kind")
+
+
+def compact_card(task: Any, latest_summary: str | None, **rollups: Any) -> dict[str, Any]:
+    """The drawn part of one card, empty fields left out. ``body`` is a preview, sent only when it is the
+    text the card shows (no run summary yet)."""
+    card = {name: getattr(task, name) for name in _COMPACT_CARD_FIELDS}
+    text = "latest_summary" if latest_summary else "body"
+    card[text] = (latest_summary or task.body or "").strip()[:200]
+    return {k: v for k, v in {**card, **rollups}.items() if v}
+
+
+def task_dict(task: kanban_db.Task, *, latest_summary: Optional[str] = None,
+               current_run_started_at: Optional[int] = None) -> dict[str, Any]:
+    d = asdict(task)
+    # Derived age metrics so the UI can colour stale cards without client deltas.
+    try:
+        d["age"] = kanban_db.task_age(task)
+    except Exception:
+        d["age"] = {"created_age_seconds": None, "started_age_seconds": None, "time_to_complete_seconds": None}
+    # Latest non-null run summary (workers hand off via ``task_runs.summary``, not ``tasks.result``).
+    d["latest_summary"] = latest_summary
+    # Start of the current task_runs row (``tasks.started_at`` is the FIRST-EVER
+    # start; after a retry the run clock must tick from the fresh run).
+    d["current_run_started_at"] = current_run_started_at
+    return d

@@ -217,7 +217,6 @@ export const ru: Translations = {
 
   models: {
     modelsUsed: "Использовано моделей",
-    estimatedCost: "Оценка стоимости",
     tokens: "токены",
     sessions: "сессии",
     avgPerSession: "ср./сессию",
@@ -1130,6 +1129,12 @@ export const ru: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `Прежний вход в ${name} всё ещё используется.`,
+    keep: "Оставить",
+    signOut: "Выйти",
+    signedOut: (name: string) => `Выполнен выход из ${name}.`,
   },
   channelsCatalog: {
     title: "Доступно для установки",

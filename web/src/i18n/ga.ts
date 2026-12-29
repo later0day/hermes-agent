@@ -217,7 +217,6 @@ export const ga: Translations = {
 
   models: {
     modelsUsed: "Samhlacha úsáidte",
-    estimatedCost: "Costas measta",
     tokens: "tokens",
     sessions: "seisiúin",
     avgPerSession: "meán/seisiún",
@@ -1138,6 +1137,12 @@ export const ga: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `Tá do shíniú isteach roimhe seo ar ${name} fós in úsáid.`,
+    keep: "Coinnigh",
+    signOut: "Sínigh amach",
+    signedOut: (name: string) => `Sínithe amach as ${name}.`,
   },
   channelsCatalog: {
     title: "Ar fáil le suiteáil",

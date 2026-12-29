@@ -293,7 +293,6 @@ export const en: Translations = {
 
   models: {
     modelsUsed: "Models Used",
-    estimatedCost: "Est. Cost",
     tokens: "tokens",
     sessions: "sessions",
     avgPerSession: "avg/session",
@@ -1129,6 +1128,12 @@ export const en: Translations = {
       confirmTitle: "Delete task?",
       confirmManyTitle: "Delete {n} tasks?",
     },
+  },
+  mcpSignIn: {
+    kept: (name: string) => `Your previous sign-in to ${name} is still in use.`,
+    keep: "Keep",
+    signOut: "Sign out",
+    signedOut: (name: string) => `Signed out of ${name}.`,
   },
   channelsCatalog: {
     title: "Available to install",

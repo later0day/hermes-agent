@@ -14,7 +14,7 @@ from gateway.hosted_room_peer import PROTOCOL_VERSION
 from gateway.hosted_room_peer import catalog_mapping
 from gateway.hosted_room_peer import issue_room_grant
 from tui_gateway.hosted_room_service import HostedRoomService
-from tui_gateway.hosted_room_service import _RouteStatusPeerClient
+from tui_gateway.hosted_room_saved_routes import _RouteStatusPeerClient
 from tui_gateway.hosted_room_service import _grant_revoke_is_terminal
 from tui_gateway.hosted_room_peer_transport import PeerMemberRoute
 from tui_gateway.hosted_room_peer_http import PeerRunsHTTPError

@@ -20,7 +20,7 @@ _PNG = bytes.fromhex(
 
 @pytest.mark.parametrize("kind", [{"slug": "full-time"}, ["text", None], None, 7])
 def test_untyped_plugin_parts_do_not_break_media_accounting(kind):
-    from agent.context_compressor import _content_length_for_budget
+    from agent.compaction.context_compressor import _content_length_for_budget
     from agent.image_replay import native_image_handles
     from agent.media_input import _is_audio_part
 

@@ -171,7 +171,13 @@ export function missingSourceHistory(
 
 /** A live projection, journal tail or pending local row can be nonempty even
  * when history was lost. Retry instead of replacing a painted conversation. */
-export function needsHistoryRetry({ painted, resumed, page, listed, preferred }: {
+export function needsHistoryRetry({
+  painted,
+  resumed,
+  page,
+  listed,
+  preferred
+}: {
   painted: ChatMessage[] | null
   resumed: SessionResumeResult
   page?: SessionMessage[]
@@ -188,7 +194,7 @@ export function needsHistoryRetry({ painted, resumed, page, listed, preferred }:
 export function reconcileAuthoritativeChatMessages(
   authoritativeMessages: ChatMessage[],
   previousMessages: ChatMessage[],
-  liveProjection?: Pick<SessionResumeResult, 'inflight' | 'queued' | 'session_id'>,
+  liveProjection?: Pick<SessionResumeResult, 'inflight' | 'queued' | 'session_id' | 'turn_started_at'>,
   sourceRows?: SessionMessage[]
 ): ChatMessage[] {
   if (liveProjection && sourceRows) {
@@ -218,6 +224,87 @@ export function reconcileAuthoritativeMessages(
   )
 }
 
+interface ResumeTranscriptChoice {
+  authoritativeSnapshot?: boolean
+  currentMessages: ChatMessage[]
+  localSnapshot: ChatMessage[]
+  prefetchApplied: boolean
+  prefetchMatchesResumedSession: boolean
+  prefetchedResult: SessionMessagesResponse | null
+  prefetchedTranscriptMessages: ChatMessage[] | null
+  resumeStartMessages: ChatMessage[]
+  resumeStartedAt: number
+  resumed: SessionResumeResult
+  resumedSameSelectedSession: boolean
+  snapshotBaseline: ChatMessage[]
+}
+
+/** Select the authoritative history for a cold resume before publishing runtime changes. */
+export function selectResumeTranscript({
+  authoritativeSnapshot,
+  currentMessages,
+  localSnapshot,
+  prefetchApplied,
+  prefetchMatchesResumedSession,
+  prefetchedResult,
+  prefetchedTranscriptMessages,
+  resumeStartMessages,
+  resumeStartedAt,
+  resumed,
+  resumedSameSelectedSession,
+  snapshotBaseline
+}: ResumeTranscriptChoice): ChatMessage[] {
+  const hasLiveProjection = Boolean(resumed.inflight || resumed.queued)
+
+  // A reply the live stream settled during the RPC is newer than this snapshot.
+  if (
+    isEmptyAuthoritativeSnapshot(authoritativeSnapshot, prefetchApplied, resumed.messages.length) ||
+    liveTurnSettledDuringResume(resumed, resumeStartedAt, resumedSameSelectedSession)
+  ) {
+    return currentMessages
+  }
+
+  if (prefetchApplied && prefetchMatchesResumedSession) {
+    if (hasLiveProjection && prefetchedTranscriptMessages) {
+      const runtimeMessages = toChatMessages(resumed.messages)
+      const previousMessages = removeRepresentedLocalLiveProjection(currentMessages, resumed)
+
+      // Omitted-messages resumes stay safe here: `resumed.messages`
+      // is empty, so `runtimeMessages` has no anchor and the dedupe
+      // helper returns the projection unchanged, while the REST
+      // prefetch below remains the authoritative transcript — the
+      // same "graft, don't rebuild" outcome the pre-restructure
+      // messages_omitted branch produced.
+      const liveProjection = dedupeInflightUserAgainstTranscript(prefetchedTranscriptMessages, runtimeMessages, resumed)
+
+      const resumedMessages = reconcileAuthoritativeChatMessages(
+        prefetchedTranscriptMessages,
+        previousMessages,
+        liveProjection,
+        prefetchedResult?.messages
+      )
+
+      const withConcurrentChanges = overlayConcurrentMessageChanges(resumedMessages, snapshotBaseline, currentMessages)
+
+      return chatMessageArraysEquivalent(currentMessages, withConcurrentChanges)
+        ? currentMessages
+        : withConcurrentChanges
+    }
+
+    if (!hasLiveProjection) {
+      return overlayConcurrentMessageChanges(localSnapshot, snapshotBaseline, currentMessages)
+    }
+  }
+
+  const previousMessages = resumedSameSelectedSession
+    ? preserveLocalPendingTurnMessages(currentMessages, resumeStartMessages)
+    : currentMessages
+
+  const resumedMessages = reconcileAuthoritativeMessages(resumed.messages, previousMessages, resumed)
+
+  return chatMessageArraysEquivalent(currentMessages, resumedMessages) ? currentMessages : resumedMessages
+}
+
 /** Session-state patch for a restored blocking prompt row; the first non-null projection is used. */
 export function livePromptStreamId(
   ...projections: ({ streamId: string } | null)[]
@@ -244,7 +331,7 @@ export function resumedViewMessages(
 }
 
 /**
- * The row a resumed running turn's next deltas extend: the first candidate id
+ * The row a resumed running turn's next deltas extend: the first target
  * the resumed transcript holds, else the backend projection's live row
  * (`assistant-stream-<runtime id>`). A cold resume (window reload, app restart)
  * has no stream target of its own, and keeping that empty one made the next
@@ -254,10 +341,12 @@ export function resumedViewMessages(
 export function resumedStreamTarget(
   messages: ChatMessage[],
   runtimeId: string,
-  candidates: (null | string | undefined)[]
+  targets: (null | { streamId: null | string })[]
 ): null | string {
+  const candidates = targets.map(target => target?.streamId)
   const ids = new Set(messages.map(message => message.id))
-  const held = [...candidates, `assistant-stream-${runtimeId}`].find(id => id && ids.has(id))
+  // A sealed or finished projection row belongs to an earlier part of the chat.
+  const projected = messages.findLast(message => message.id === `assistant-stream-${runtimeId}` && message.pending)
 
-  return held ?? candidates.find(Boolean) ?? null
+  return candidates.find(id => id && ids.has(id)) ?? projected?.id ?? candidates.find(Boolean) ?? null
 }

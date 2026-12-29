@@ -36,7 +36,8 @@ from tests.tui_gateway.test_hosted_room_service import (
 )
 from tui_gateway.hosted_room_peer_http import PeerRunsHTTPError
 from tui_gateway.hosted_room_peer_transport import PeerMemberRoute
-from tui_gateway.hosted_room_service import HostedRoomService, _RouteStatusPeerClient
+from tui_gateway.hosted_room_service import HostedRoomService
+from tui_gateway.hosted_room_saved_routes import _RouteStatusPeerClient
 
 
 @pytest.fixture(name="store")

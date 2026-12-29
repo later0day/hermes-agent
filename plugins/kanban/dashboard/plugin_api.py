@@ -1,7 +1,4 @@
-"""Kanban dashboard plugin — backend API routes, mounted at /api/plugins/kanban/.
-
-Every handler is a thin wrapper around ``hermes_cli.kanban_db`` (the same code paths the CLI
-and gateway ``/kanban`` command use, so the surfaces cannot drift). The ``/events`` WebSocket
+"""Kanban dashboard routes at /api/plugins/kanban/ share ``kanban_db`` with CLI and gateway. The ``/events`` WebSocket
 tails the append-only ``task_events`` table on a short poll (WAL reads run alongside the
 dispatcher's write txns); it carries its credential in the query string (browsers can't set
 ``Authorization`` on an upgrade) and is gated by the dashboard's canonical WS auth check.
@@ -122,9 +119,11 @@ def _require(getter: Callable, conn: sqlite3.Connection, ident, label: str):
 
 def _run_aux(board: Optional[str], module: str, fn: str, task_id: str, author: Optional[str]) -> Any:
     """Run a slow auxiliary-LLM task helper (``hermes_cli.<module>.<fn>``) with the board pinned;
-    the module is imported lazily so a missing aux client can't break plugin load."""
+    the module is imported lazily so a missing aux client can't break plugin load. A person pressed
+    the button on this card, so a card held for them is released."""
     def _run():
-        return getattr(importlib.import_module(f"hermes_cli.{module}"), fn)(task_id, author=(author or None))
+        run = getattr(importlib.import_module(f"hermes_cli.{module}"), fn)
+        return run(task_id, author=(author or None), allow_loop_parked=True)
     return _with_board_pinned(board, _run)
 
 
@@ -171,29 +170,12 @@ def _errors_to_500(prefix: str) -> Iterator[None]:
 
 # --- Serialization helpers --------------------------------------------------
 
-# Dashboard columns, left-to-right ("archived" is a filter toggle, not a column), from the
-# one workflow definition. A status missing here gets mis-bucketed into ``todo``.
+# Shared workflow order; archived is a filter, and unknown statuses fall back to todo.
 BOARD_COLUMNS: list[str] = list(kanban_workflow.DEFAULT_WORKFLOW.keys())
 
 _CARD_SUMMARY_PREVIEW_CHARS = 200
 _SWARM_GRAPH_LIMIT = 8
 _SWARM_BLACKBOARD_PREFIX = "[swarm:blackboard] "
-
-
-def _task_dict(task: kanban_db.Task, *, latest_summary: Optional[str] = None,
-               current_run_started_at: Optional[int] = None) -> dict[str, Any]:
-    d = asdict(task)
-    # Derived age metrics so the UI can colour stale cards without client deltas.
-    try:
-        d["age"] = kanban_db.task_age(task)
-    except Exception:
-        d["age"] = {"created_age_seconds": None, "started_age_seconds": None, "time_to_complete_seconds": None}
-    # Latest non-null run summary (workers hand off via ``task_runs.summary``, not ``tasks.result``).
-    d["latest_summary"] = latest_summary
-    # Start of the current task_runs row (``tasks.started_at`` is the FIRST-EVER
-    # start; after a retry the run clock must tick from the fresh run).
-    d["current_run_started_at"] = current_run_started_at
-    return d
 
 
 def _placeholders(ids: list) -> str:
@@ -342,7 +324,7 @@ def _swarm_graphs(conn: sqlite3.Connection, *, include_archived: bool = False) -
             if task is None:
                 continue
             status_counts[task.status] = status_counts.get(task.status, 0) + 1
-            task_d = _task_dict(task, latest_summary=summaries.get(task_id),
+            task_d = serialization.task_dict(task, latest_summary=summaries.get(task_id),
                                 current_run_started_at=run_starts.get(task_id))
             task_d["swarm_role"] = role_by_id.get(task_id, "task")
             nodes.append({"id": task_id, "role": role_by_id.get(task_id, "task"), "task": task_d})
@@ -387,14 +369,20 @@ def _swarm_graphs(conn: sqlite3.Connection, *, include_archived: bool = False) -
 
 # --- GET /board -------------------------------------------------------------
 
+_CARDS_Q = Query(None, description="'compact': only what a card draws; anything else: every task field")
+
+
 def get_board(
     tenant: Optional[str] = Query(None, description="Filter to a single tenant"),
     include_archived: bool = Query(False),
     board: Optional[str] = _BOARD_Q,
     workflow_template_id: Optional[str] = Query(None, description="Restrict to tasks using this workflow template id"),
-    current_step_key: Optional[str] = Query(None, description="Restrict to tasks at this workflow step key")):
+    current_step_key: Optional[str] = Query(None, description="Restrict to tasks at this workflow step key"),
+    cards: Optional[str] = _CARDS_Q):
     """Full board grouped by status column; omitting ``board`` uses the active board
-    (``HERMES_KANBAN_BOARD`` env → on-disk ``current`` pointer → ``default``)."""
+    (``HERMES_KANBAN_BOARD`` env → on-disk ``current`` pointer → ``default``).
+    ``cards=compact`` is opt-in and echoed back, so a client can tell it from an older gateway's full answer."""
+    compact = cards == "compact"
     with _board_conn(board) as (board, conn):
         tasks = kanban_db.list_tasks(
             conn, tenant=tenant, include_archived=include_archived,
@@ -420,13 +408,19 @@ def get_board(
         # One window-function query for latest summaries (avoids N+1); cards get a
         # truncated preview, the full text comes from /tasks/:id.
         summary_map = kanban_db.latest_summaries(conn, [t.id for t in tasks])
-        # One query for the active run's start per card (avoids N+1); the run
-        # clock ticks from this, not the task's first-ever start.
+        # Batch-read the current run clock; a retry must not reuse the first-ever start.
         run_start_map = kanban_db.current_run_started_ats(conn, [t.id for t in tasks])
         presentation_facts = serialization.task_facts(conn, [t.id for t in tasks])
         for t in tasks:
             full = summary_map.get(t.id)
-            d = _task_dict(t, latest_summary=(full[:_CARD_SUMMARY_PREVIEW_CHARS] if full else None),
+            if compact:
+                columns[t.status if t.status in columns else "todo"].append(serialization.compact_card(
+                    t, full, **presentation_facts[t.id], completed_at=t.completed_at,
+                    current_run_started_at=run_start_map.get(t.id), link_counts=link_counts.get(t.id),
+                    comment_count=comment_counts.get(t.id), progress=progress.get(t.id),
+                    warnings=_warnings_summary_from_diagnostics(diagnostics_per_task.get(t.id) or [])))
+                continue
+            d = serialization.task_dict(t, latest_summary=(full[:_CARD_SUMMARY_PREVIEW_CHARS] if full else None),
                            current_run_started_at=run_start_map.get(t.id))
             d["link_counts"] = link_counts.get(t.id, {"parents": 0, "children": 0})
             d.update(presentation_facts[t.id])
@@ -435,11 +429,10 @@ def get_board(
             _attach_diagnostics(d, diagnostics_per_task.get(t.id))
             columns[t.status if t.status in columns else "todo"].append(d)
 
-        # Queue lanes keep the list_tasks dispatch order; the done column is
-        # history, so order it newest-completed-first. Two stable sorts compose
-        # into the "completed_at DESC NULLS LAST, id DESC" SQL key.
+        # Preserve dispatch order except done history: completed_at DESC NULLS LAST, id DESC.
         columns["done"].sort(key=lambda d: d["id"], reverse=True)
-        columns["done"].sort(key=lambda d: (d["completed_at"] is None, -(d["completed_at"] or 0)))
+        completed = {t.id: t.completed_at for t in tasks}
+        columns["done"].sort(key=lambda d: (completed[d["id"]] is None, -(completed[d["id"]] or 0)))
 
         history_rows = conn.execute(
             """SELECT * FROM tasks WHERE status IN ('done', 'archived')
@@ -447,7 +440,9 @@ def get_board(
                         created_at DESC, id DESC LIMIT 12""").fetchall()
         history_tasks = [kanban_db.Task.from_row(row) for row in history_rows]
         history_summaries = kanban_db.latest_summaries(conn, [t.id for t in history_tasks])
-        history = [_task_dict(t, latest_summary=history_summaries.get(t.id)) for t in history_tasks]
+        history = [(serialization.compact_card(t, history_summaries.get(t.id), completed_at=t.completed_at)
+                    if compact else serialization.task_dict(t, latest_summary=history_summaries.get(t.id)))
+                   for t in history_tasks]
 
         # Queue columns keep list_tasks' dispatch order (priority DESC, created_at ASC).
         tenants = [r["tenant"] for r in conn.execute("SELECT DISTINCT tenant FROM tasks WHERE tenant IS NOT NULL ORDER BY tenant")]
@@ -462,7 +457,7 @@ def get_board(
             "columns": [{"name": name, "tasks": columns[name]} for name in columns], "tenants": tenants,
             "assignees": assignees, "history": history,
             "swarm_graphs": _swarm_graphs(conn, include_archived=include_archived),
-            "latest_event_id": int(latest_event_id), "now": int(time.time())}
+            "latest_event_id": int(latest_event_id), "now": int(time.time()), **({"cards": "compact"} if compact else {})}
 
 
 _read_board = coalesced_read(get_board)
@@ -475,6 +470,7 @@ async def get_board_endpoint(
     board: Optional[str] = _BOARD_Q,
     workflow_template_id: Optional[str] = Query(None, description="Restrict to tasks using this workflow template id"),
     current_step_key: Optional[str] = Query(None, description="Restrict to tasks at this workflow step key"),
+    cards: Optional[str] = _CARDS_Q,
 ):
     # Resolve selection before keying so a board switch cannot join an older read.
     return await _read_board(
@@ -483,6 +479,7 @@ async def get_board_endpoint(
         board=board or kanban_db.get_current_board(),
         workflow_template_id=workflow_template_id,
         current_step_key=current_step_key,
+        cards=cards,
     )
 
 
@@ -501,7 +498,7 @@ def get_task(
             raise HTTPException(status_code=400, detail="run_state_type must be 'status' or 'outcome'")
         task = _require_task(conn, task_id)
         # Drawer returns the FULL summary (cards on /board carry a 200-char preview).
-        task_d = _task_dict(
+        task_d = serialization.task_dict(
             task, latest_summary=kanban_db.latest_summary(conn, task_id),
             current_run_started_at=kanban_db.current_run_started_ats(conn, [task_id]).get(task_id))
         links = _links_for(conn, task_id)
@@ -552,7 +549,7 @@ def create_task(payload: CreateTaskBody, request: Request, board: Optional[str] 
         task_id = kanban_db.create_task(conn, created_by=_dashboard_author(request), board=board,
                                         **payload.model_dump())
         task = kanban_db.get_task(conn, task_id)
-        body: dict[str, Any] = {"task": _task_dict(
+        body: dict[str, Any] = {"task": serialization.task_dict(
             task, current_run_started_at=kanban_db.current_run_started_ats(conn, [task_id]).get(task_id)
         ) if task else None}
         # Dispatcher-presence warning so the UI can banner a ready+assigned task that would
@@ -703,7 +700,8 @@ def _drag_to(conn, task_id: str, s: str) -> bool:
     ``review_reopened`` event) instead of a raw write; ``triage`` needs no current-state query."""
     current = kanban_db.get_task(conn, task_id) if s != "triage" else None
     if s == "ready" and current and current.status in ("blocked", "scheduled"):
-        return kanban_db.unblock_task(conn, task_id)
+        # A person moved this card; the bulk route has already refused a held one.
+        return kanban_db.unblock_task(conn, task_id, allow_loop_parked=True)
     if current is not None and current.status == "review":
         return kanban_db.reopen_review_task(conn, task_id)
     return _set_status_direct(conn, task_id, s)
@@ -763,7 +761,7 @@ def _patch_status(conn, task_id: str, payload: UpdateTaskBody, review_assignee_d
     if s == "archived":
         ok = kanban_db.archive_task(conn, task_id)
     else:
-        with _map_errors(400, _StatusRejected, ValueError):
+        with _map_errors(400, _StatusRejected, ValueError, kanban_db.ArtifactPreservationError):
             ok = _apply_status(conn, task_id, s, payload, f"unknown status: {s}")
         if s == "review" and ok and review_assignee_deferred and not payload.assignee:
             ok = kanban_db.assign_task(conn, task_id, None)
@@ -832,7 +830,7 @@ def update_task(task_id: str, payload: UpdateTaskBody, board: Optional[str] = Qu
         if payload.title is not None or payload.body is not None:
             _patch_title_body(conn, task_id, payload, board)
         updated = kanban_db.get_task(conn, task_id)
-        return {"task": _task_dict(
+        return {"task": serialization.task_dict(
             updated, current_run_started_at=kanban_db.current_run_started_ats(conn, [task_id]).get(task_id)
         ) if updated else None}
 
@@ -955,7 +953,9 @@ def _bulk_apply_one(conn, tid: str, payload: BulkTaskBody, board: Optional[str],
         entry.update(ok=False, error="archive refused")
     if payload.status is not None and not payload.archive:
         s = payload.status
-        if not _apply_status(conn, tid, s, payload, f"unknown status {s!r}"):
+        if held := kanban_db.bulk_move_refusal(conn, tid, s):
+            entry.update(ok=False, error=held)
+        elif not _apply_status(conn, tid, s, payload, f"unknown status {s!r}"):
             entry.update(ok=False, error=_open_parent_refusal(conn, tid, s) or f"transition to {s!r} refused")
     if payload.assignee is not None:
         try:

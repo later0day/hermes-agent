@@ -93,7 +93,7 @@ def main() -> int:
         assert "pw-E2E-8842" not in json.dumps(_redact_cdp_output({"result": {"value": dom["result"]}}))
         print("login: identifier and password landed in the /login tab; model-facing read is scrubbed")
 
-        ap.request_elicitation_consent = lambda *a, **k: "decline"
+        ap.request_elicitation_consent = lambda *a, **k: "decline"  # ty: ignore[invalid-assignment]
         _exec(f"goto_url({origin + '/checkout'!r}); wait_for_load()")
         out = json.loads(bvt.browser_vault_fill(card.id, task_id=TASK))
         assert out["error_type"] == "payment_declined", out
@@ -102,7 +102,7 @@ def main() -> int:
         assert r.get("result") == "||", r
         print("payment: declined confirmation wrote nothing")
 
-        ap.request_elicitation_consent = lambda *a, **k: "accept"
+        ap.request_elicitation_consent = lambda *a, **k: "accept"  # ty: ignore[invalid-assignment]
         _exec(f"goto_url({origin + '/checkout'!r}); wait_for_load()")
         raw = bvt.browser_vault_fill(card.id, task_id=TASK)
         out = json.loads(raw)

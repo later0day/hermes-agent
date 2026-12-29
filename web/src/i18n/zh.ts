@@ -228,7 +228,6 @@ const zhUpstream: Translations = {
 
   models: {
     modelsUsed: "使用模型数",
-    estimatedCost: "预估费用",
     tokens: "Token",
     sessions: "会话",
     avgPerSession: "平均/会话",
@@ -1648,6 +1647,12 @@ const zhUpstream: Translations = {
     uiRemoveCredential: "移除凭证",
     uiPruneCheckpoints: "清理检查点",
     uiRemoveShellHook: "移除 Shell Hook",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `仍在使用之前登录 ${name} 的账户。`,
+    keep: "保留",
+    signOut: "退出登录",
+    signedOut: (name: string) => `已退出 ${name}。`,
   },
   channelsCatalog: {
     title: "可安装",

@@ -217,7 +217,6 @@ export const af: Translations = {
 
   models: {
     modelsUsed: "Modelle Gebruik",
-    estimatedCost: "Geskatte Koste",
     tokens: "tokens",
     sessions: "sessies",
     avgPerSession: "gem./sessie",
@@ -1130,6 +1129,12 @@ export const af: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `Jou vorige aanmelding by ${name} is steeds in gebruik.`,
+    keep: "Hou",
+    signOut: "Meld af",
+    signedOut: (name: string) => `Afgemeld van ${name}.`,
   },
   channelsCatalog: {
     title: "Beskikbaar om te installeer",

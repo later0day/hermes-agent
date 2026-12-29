@@ -217,7 +217,6 @@ export const es: Translations = {
 
   models: {
     modelsUsed: "Modelos utilizados",
-    estimatedCost: "Coste est.",
     tokens: "tokens",
     sessions: "sesiones",
     avgPerSession: "prom./sesión",
@@ -1130,6 +1129,12 @@ export const es: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `Tu sesión anterior en ${name} sigue en uso.`,
+    keep: "Mantener",
+    signOut: "Cerrar sesión",
+    signedOut: (name: string) => `Sesión cerrada en ${name}.`,
   },
   channelsCatalog: {
     title: "Disponible para instalar",

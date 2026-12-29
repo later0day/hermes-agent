@@ -18,6 +18,7 @@ from hermes_cli.web_read_coalescing import coalesced_read
 import inspect
 import json
 import logging
+import os
 import re
 import shlex
 import subprocess
@@ -43,6 +44,7 @@ from hermes_cli.config import get_process_hermes_home
 from hermes_cli.isolated_scope import scope_to_launch_profile
 from hermes_cli.managed_scope import get_managed_dir
 from hermes_cli.profiles import ProfileIdentitySettlementPending
+from hermes_cli.profiles_run_elsewhere import ProfileRunsElsewhere
 from hermes_cli.web_server_gateway import _strip_session_list_rows
 from hermes_cli import web_server_profiles as profile_helpers
 from hermes_cli.web_server_profiles import (
@@ -91,16 +93,7 @@ def _audit_profile_action(
     outcome: str = "ok",
     detail: str = "",
 ) -> None:
-    """Emit a lifecycle audit line for a profile mutation.
-
-    The dashboard's profile create/delete/rename/import endpoints otherwise leave no trace of a
-    *successful* mutation — only ``logger.exception`` on failure — so there is no way to answer "who
-    removed profile X, and when". This records a single structured INFO line (parsed like the
-    api_server audit-suffix lines) to the shared ``hermes_cli.web_server`` logger, which already
-    lands in errors.log/agent.log. It carries NO secrets: only the action, the profile name, the
-    outcome, and an optional non-secret detail (e.g. the rename target or import archive
-    basename).
-    """
+    """Record profile changes without secrets; single-line details are bounded for logs."""
     parts = [f"action={action!r}", f"profile={name!r}", f"outcome={outcome!r}"]
     if detail:
         # Single-line, bounded — mirror api_server's clean-log-value convention.
@@ -168,14 +161,17 @@ _MISSING = object()
 @contextlib.contextmanager
 def _profile_errors(log_msg: str, *args, not_found=(FileNotFoundError,),
                     bad_request=(ValueError,)):
-    """Map hermes_cli.profiles exceptions to HTTP: ``not_found`` -> 404, ``bad_request`` -> 400
-    (in that order), anything else is logged with ``log_msg`` -> 500. HTTPException passes, and so
-    does ``ProfileIdentitySettlementPending`` — a typed partial success the calling endpoint (the
-    delete route) owns; it must not flatten into the generic 500."""
+    """Map hermes_cli.profiles exceptions to HTTP: a profile a plugin runs elsewhere -> 409,
+    ``not_found`` -> 404, ``bad_request`` -> 400 (in that order), anything else is logged with
+    ``log_msg`` -> 500. HTTPException passes, and so does ``ProfileIdentitySettlementPending`` — a
+    typed partial success the calling endpoint (the delete route) owns; it must not flatten into
+    the generic 500."""
     try:
         yield
     except HTTPException:
         raise
+    except ProfileRunsElsewhere as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except not_found as e:
         raise HTTPException(status_code=404, detail=str(e))
     except bad_request as e:
@@ -326,8 +322,9 @@ def _stat_fingerprint(path: Path):
 
 def _sidebar_db_fingerprint(db_path: Path, *, live_writer: bool = False):
     """Track SQLite content changes through the main DB and its WAL."""
-    # A borrowed writer's pure reads can relock its WAL and change only ctime.
-    wal_fp = _stat_fingerprint(Path(f"{db_path}-wal"))
+    # SQLite creates a 0-byte -wal on read-only open when no writer is active; empty WAL carries zero frames.
+    real = os.path.realpath(db_path) if os.path.islink(db_path) else db_path  # SQLite keeps the WAL beside it
+    wal_fp = _stat_fingerprint(Path(f"{real}-wal"))
     if wal_fp is not None and wal_fp[2] == 0:
         wal_fp = None
     if live_writer and wal_fp is not None:
@@ -1952,7 +1949,7 @@ async def import_profile_endpoint(body: ProfileImport):
         with _profile_errors("POST /api/profiles/import failed",
                              bad_request=(ValueError, FileExistsError)):
             profile_dir = await run_in_threadpool(
-                profiles_mod.import_profile, archive, name=(body.name or "").strip() or None)
+                profiles_mod.import_profile, archive, name=(body.name or "").strip() or None, sign_ins=False)
     except HTTPException as exc:
         _audit_profile_action("import", (body.name or archive).strip(),
                               outcome=_audit_outcome_for_status(exc.status_code),

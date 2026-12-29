@@ -52,25 +52,9 @@ _SCRYPT_SALT_BYTES = 16
 _SIG_LEN = hashlib.sha256().digest_size
 
 _REVOKED_PATH = Path("dashboard_auth") / "basic-revoked-sessions.json"
+_KEY_PATH, _KEY_BYTES = Path("webapp") / "basic-auth-key", 32
 
 LAST_SKIP_REASON: str = ""
-
-# Process-stable fallback signing key. When no ``secret`` is configured we
-# must still keep ONE signing key for the whole process lifetime — not a
-# fresh key per ``register()`` call. This matters because the dashboard is a
-# multiplex/per-home host: switching the management profile loads that
-# profile's per-home plugin manager, which re-runs this plugin's
-# ``register()`` and upserts the single global ``basic`` provider by name. If
-# each re-registration minted a new random ``secrets.token_bytes(32)``, the
-# signing secret would rotate on every profile switch, and the cookie a user
-# was issued at login would fail ``verify_session`` (``_unsign`` against the
-# new key) seconds later — surfacing as ``session_verify_failure:
-# no_provider_recognises`` and bouncing the user to /login mid-session. Mint
-# the fallback ONCE and reuse it so all re-registrations in this process
-# share a stable key. (An explicit configured ``secret`` bypasses this and is
-# still the right choice for restart-surviving / multi-worker sessions.)
-_FALLBACK_SECRET: Optional[bytes] = None
-
 
 # ---- Password hashing (stdlib scrypt) ----
 
@@ -131,8 +115,11 @@ def _verify_password(password: str, encoded: str) -> bool:
 
 
 # Verified against when the username is unknown so "no such user" and "wrong
-# password" take comparable time.
-_DUMMY_HASH = hash_password("dummy-password-for-constant-time-verify")
+# password" take comparable time: the cost is in the parameters, so any salt and digest do. Not hashed here,
+# because every served profile imports this module, login configured or not.
+_DUMMY_HASH = "$".join(("scrypt", str(_SCRYPT_N), str(_SCRYPT_R), str(_SCRYPT_P),
+                        base64.b64encode(bytes(_SCRYPT_SALT_BYTES)).decode(),
+                        base64.b64encode(bytes(_SCRYPT_DKLEN)).decode()))
 
 
 # ---- Token signing (stateless HMAC-signed blobs) ----
@@ -211,7 +198,9 @@ class BasicAuthProvider(NonInteractiveMixin, DashboardAuthProvider):
         # Always run a scrypt verify (real hash if the username matches, else the dummy)
         # and compare the username with compare_digest too, so neither the username nor
         # its length leaks via timing.
-        username_ok = hmac.compare_digest(username.encode("utf-8"), self._username.encode("utf-8"))
+        # surrogatepass: a JSON body can hold a lone surrogate, which a plain encode raises on.
+        username_ok = hmac.compare_digest(
+            username.encode("utf-8", "surrogatepass"), self._username.encode("utf-8", "surrogatepass"))
         password_ok = _verify_password(password, self._password_hash if username_ok else _DUMMY_HASH)
         if not (username_ok and password_ok):
             raise InvalidCredentialsError("invalid username or password")
@@ -319,35 +308,52 @@ _UNEXPANDED_SHELL_MARKERS = ("$(", "`", "openssl rand")
 _shell_text_secret_reported = False
 
 
-def _fallback_secret(log: bool = True) -> bytes:
-    """Process-stable random signing key (fork): every re-registration (e.g. each
-    management-profile switch re-runs register()) reuses it; rotating it would invalidate
-    live sessions mid-use. See _FALLBACK_SECRET."""
-    global _FALLBACK_SECRET
-    if _FALLBACK_SECRET is None:
-        if log:
-            logger.info(
-                "dashboard-auth-basic: no 'secret' configured; generating a random "
-                "per-process signing key. Sessions will not survive a restart or span "
-                "multiple workers. Set dashboard.basic_auth.secret (or "
-                "HERMES_DASHBOARD_BASIC_AUTH_SECRET) for stable sessions.")
-        _FALLBACK_SECRET = secrets.token_bytes(32)
-    return _FALLBACK_SECRET
+def _kept_secret() -> bytes:
+    """This home's generated signing key, made on first use; a random per-process one where the home
+    cannot hold it. ``webapp/`` is private: profile copies and exports leave it out."""
+    path = get_hermes_home() / _KEY_PATH
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        key = path.read_bytes() if path.exists() else b""
+        if len(key) != _KEY_BYTES:
+            _write_key(path, only_if_missing=not key)
+            key = path.read_bytes()
+        return key
+    except OSError as exc:
+        logger.warning(
+            "dashboard-auth-basic: the generated signing key cannot be kept at %s (%s), so sign-ins end when "
+            "this process does. Set dashboard.basic_auth.secret (or HERMES_DASHBOARD_BASIC_AUTH_SECRET).", path, exc)
+        return process_fallback_secret(hermes_home_key())
+
+
+def _write_key(path: Path, *, only_if_missing: bool) -> None:
+    """Whole before it has its name. A first key never replaces one another process just made: both
+    then read the same one (where the filesystem has hard links)."""
+    fresh = path.with_name(f"{path.name}.{secrets.token_hex(8)}.tmp")
+    try:
+        with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:  # windows-footgun: ok -- binary
+            out.write(secrets.token_bytes(_KEY_BYTES))
+        if only_if_missing:
+            try:
+                os.link(fresh, path)
+                return
+            except FileExistsError:
+                return
+            except OSError:  # no hard links here
+                pass
+        os.replace(fresh, path)
+    finally:
+        fresh.unlink(missing_ok=True)
 
 
 def _resolve_secret(cfg_section: dict) -> bytes:
-    """Resolve the token-signing secret (base64, hex, or raw text). When unset, generates
-    a random per-process secret (sessions then don't survive a restart or span multiple
-    workers — logged at INFO). A value holding unexpanded shell text is never used as the
+    """Resolve the token-signing secret (base64, hex, or raw text). When unset, one is generated
+    once and kept in the home (:func:`_kept_secret`), so a restart signs nobody out: a saved
+    connection, and a group chat member reached over it, must come back by itself. A value holding unexpanded shell text is never used as the
     key: it is logged as an error and replaced by a random per-process secret."""
     raw = resolve_env_or_cfg("HERMES_DASHBOARD_BASIC_AUTH_SECRET", cfg_section.get("secret"))
     if not raw:
-        logger.info(
-            "dashboard-auth-basic: no 'secret' configured; generating a random "
-            "per-process signing key. Sessions will not survive a restart or span "
-            "multiple workers. Set dashboard.basic_auth.secret (or "
-            "HERMES_DASHBOARD_BASIC_AUTH_SECRET) for stable sessions.")
-        return process_fallback_secret(hermes_home_key())
+        return _kept_secret()
     if any(marker in raw for marker in _UNEXPANDED_SHELL_MARKERS):
         logger.error(
             "dashboard-auth-basic: the configured signing secret contains unexpanded shell "

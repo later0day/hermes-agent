@@ -217,7 +217,6 @@ export const tr: Translations = {
 
   models: {
     modelsUsed: "Kullanılan Modeller",
-    estimatedCost: "Tahmini Maliyet",
     tokens: "token",
     sessions: "oturum",
     avgPerSession: "ort/oturum",
@@ -1130,6 +1129,12 @@ export const tr: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `${name} için önceki oturumunuz hâlâ kullanılıyor.`,
+    keep: "Koru",
+    signOut: "Oturumu kapat",
+    signedOut: (name: string) => `${name} oturumu kapatıldı.`,
   },
   channelsCatalog: {
     title: "Kurulabilir",

@@ -29,6 +29,7 @@ import {
   type McpServerDraft,
 } from "@/lib/mcp-server-create";
 import { completeMcpDashboardOAuth } from "@/lib/mcp-dashboard-oauth";
+import { hasStoredMcpSignIn, signOutMcpServer } from "@/lib/mcp-sign-in";
 import { errorMessage } from "@/lib/api-error";
 import { useI18n, type Translations } from "@/i18n";
 import { localeSection } from "@/i18n/section";
@@ -278,6 +279,8 @@ export default function McpPage() {
   const [diagnostics, setDiagnostics] = useState<McpCatalogDiagnostic[]>([]);
   const [loading, setLoading] = useState(true);
   const { toast, showToast } = useToast();
+  // The server whose new sign-in failed while an earlier one stays in use.
+  const [keptSignIn, setKeptSignIn] = useState<string | null>(null);
   const { setEnd } = usePageHeader();
 
   // Add server modal state
@@ -417,6 +420,7 @@ export default function McpPage() {
 
   const handleAuthenticate = async (server: McpServer) => {
     setAuthenticating(server.name);
+    setKeptSignIn(null);
     try {
       const result = await completeMcpDashboardOAuth({
         serverName: server.name,
@@ -431,8 +435,20 @@ export default function McpPage() {
       showToast(s.oauthComplete.replace("{name}", server.name), "success");
     } catch (e) {
       showToast(s.authFailed.replace("{error}", errorMessage(e)), "error");
+      if (await hasStoredMcpSignIn(server.name)) setKeptSignIn(server.name);
     } finally {
       setAuthenticating(null);
+    }
+  };
+
+  const handleSignOut = async (serverName: string) => {
+    setKeptSignIn(null);
+    try {
+      await signOutMcpServer(serverName);
+      setTestResults(({ [serverName]: _signedOut, ...rest }) => rest);
+      showToast(t.mcpSignIn.signedOut(serverName), "success");
+    } catch (e) {
+      showToast(`Could not sign out of the MCP server: ${errorMessage(e)}`, "error");
     }
   };
 
@@ -570,6 +586,22 @@ export default function McpPage() {
         }
         loading={serverDelete.isDeleting}
       />
+
+      {keptSignIn && (
+        <Card role="status">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+            <span>{t.mcpSignIn.kept(keptSignIn)}</span>
+            <span className="flex gap-2">
+              <Button size="sm" onClick={() => setKeptSignIn(null)}>
+                {t.mcpSignIn.keep}
+              </Button>
+              <Button size="sm" outlined onClick={() => void handleSignOut(keptSignIn)}>
+                {t.mcpSignIn.signOut}
+              </Button>
+            </span>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Add server modal */}
       {createModalOpen && (

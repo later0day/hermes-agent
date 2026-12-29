@@ -217,7 +217,6 @@ export const ja: Translations = {
 
   models: {
     modelsUsed: "使用モデル",
-    estimatedCost: "推定コスト",
     tokens: "トークン",
     sessions: "セッション",
     avgPerSession: "平均/セッション",
@@ -1129,6 +1128,12 @@ export const ja: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `${name} への以前のサインインを引き続き使用しています。`,
+    keep: "維持する",
+    signOut: "サインアウト",
+    signedOut: (name: string) => `${name} からサインアウトしました。`,
   },
   channelsCatalog: {
     title: "インストール可能",

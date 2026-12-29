@@ -219,7 +219,6 @@ export const zhHant: Translations = {
 
   models: {
     modelsUsed: "使用模型數",
-    estimatedCost: "預估費用",
     tokens: "Token",
     sessions: "工作階段",
     avgPerSession: "平均/工作階段",
@@ -1131,6 +1130,12 @@ export const zhHant: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `仍在使用先前登入 ${name} 的帳戶。`,
+    keep: "保留",
+    signOut: "登出",
+    signedOut: (name: string) => `已登出 ${name}。`,
   },
   channelsCatalog: {
     title: "可安裝",

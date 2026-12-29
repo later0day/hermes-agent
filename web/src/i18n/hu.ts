@@ -217,7 +217,6 @@ export const hu: Translations = {
 
   models: {
     modelsUsed: "Használt modellek",
-    estimatedCost: "Becsült költség",
     tokens: "tokenek",
     sessions: "munkamenetek",
     avgPerSession: "átlag/munkamenet",
@@ -1130,6 +1129,12 @@ export const hu: Translations = {
     sidebarReconnect: "reconnect",
     sidebarModelSetNotice: "Model set to {model}. Run /new or refresh the page to apply it to this chat.",
     sidebarReasoningSetNotice: "Reasoning effort set. Run /new or refresh the page to apply it to this chat.",
+  },
+  mcpSignIn: {
+    kept: (name: string) => `A korábbi bejelentkezés továbbra is használatban van: ${name}.`,
+    keep: "Megtartás",
+    signOut: "Kijelentkezés",
+    signedOut: (name: string) => `Kijelentkezve innen: ${name}.`,
   },
   channelsCatalog: {
     title: "Telepíthető",
