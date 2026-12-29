@@ -468,7 +468,7 @@ def test_docs_page_is_the_spa_and_openapi_has_its_own_route(tmp_path, monkeypatc
     assert "SPA documentation" in frontend.text
     assert 'id="swagger-ui"' not in frontend.text
 
-    schema = client.get("/api/openapi.json", headers=headers)
+    schema = client.get("/api/openapi.json", headers={**headers, "Authorization": f"Bearer {ws._SESSION_TOKEN}"})
     assert schema.status_code == 200
     assert schema.json()["openapi"].startswith("3.")
     assert ws.app.docs_url is None
